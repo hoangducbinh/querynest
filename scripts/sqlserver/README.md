@@ -40,38 +40,12 @@ help distinguish client/network overhead from deliberately heavier aggregate
 queries. `SET STATISTICS IO/TIME` output is visible in sqlcmd/SSMS; the app may
 show only the row result sets.
 
-## Reproduce frontend performance measurements without an application build
-
-```sh
-python3 scripts/sqlserver/export-perf.py
-npm run dev -- --port 5174 --strictPort
-```
-
-Open `http://127.0.0.1:5174/scripts/sqlserver/perf.html`. The exporter reads the
-local fixture and writes ignored `perf-catalog.local.json` and
-`perf-wide.local.json` snapshots. The page uses the actual catalog, actual first
-100 WideRows records, application components, and React's development Profiler.
-It never writes edited grid values back to SQL Server. **Open full workspace**
-creates a synthetic workspace in that browser origin's IndexedDB; use the
-separate port above to keep it apart from your usual dev workspace.
-
-- **Measure catalog and typing helpers** measures mapping, metadata updates,
-  source capture, snapshot preparation, and completion across a complete SQL
-  string. The helper runs synchronously, so the measurement itself briefly blocks
-  the page; this is not a simulated human typing test.
-- **Open WideRows** measures the real grid. Edit a cell, use Tab/Shift+Tab across
-  viewport boundaries, or resize/scroll. Only visible columns plus overscan are
-  mounted; all drafts and clipboard data retain the full column set.
-- **Open full workspace** measures the real App/sidebar/editor together.
-  **Reset render samples** before typing to exclude initial hydration. Inspect
-  `fullApp:update` for React render costs. These are not end-to-end keystroke or
-  network latency measurements.
-- Profile timings are development measurements and vary with CPU load, browser,
-  viewport size and warmup. They are not enforced as flaky time-budget tests.
+## Native performance checks
 
 The ignored native test `mssql::tests::live_sqlserver_stress_performance` measures
 connection plus catalog loading, catalog JSON serialization, three indexed
-3-row reads, and three 100-row/121-column reads. Run it with the existing
+3-row reads, and three 100-row/121-column reads, and three batches containing a 1,000-row/121-column
+set plus a 1,000-row BigOrders set. Run it with the existing
 `SQLSERVER_TEST_*` environment variables and Cargo's test runner (`--ignored
 --nocapture`). This compiles/runs tests only, not a release application bundle.
 It performs reads against `AdventureWorksLT2019_Test` and reports `STRESS_PERF`
@@ -80,8 +54,3 @@ performance or a reproduction of hotspot network conditions.
 
 
 The native `live_sqlserver_driver` integration test checks that cancellation interrupts WAITFOR within two seconds, preserves the session and temporary tables, and removes the request from the server DMV. The fixture login needs DMV visibility. Desktop QA can also stop a long SELECT, confirm subsequent batches are skipped, and run a fresh query on the same connection.
-
-**Open connection UX check** uses official Tauri IPC mocks in the browser to
-exercise the central connection manager, Stop, tool switching and shared-profile
-workspaces. Its command counters are UI checks, not live SQL Server timings; the
-native integration test above separately verifies real server cancellation.

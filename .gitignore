@@ -1,20 +1,7 @@
-node_modules/
-dist/
-*.tsbuildinfo
 .DS_Store
 
-# Desktop build outputs
-src-tauri/target/
-src-tauri/gen/schemas/
+# Local desktop QA screenshots
+/preview-*.png
 
-# Local desktop QA screenshot
-/preview-tauri-desktop.png
-
-# PostgreSQL desktop QA screenshots
-/preview-postgres-*.png
-
-# Connection UI QA screenshots
-/preview-connections*.png
-
-# Synthetic SQL Server performance snapshots (regenerate locally)
+# Local database QA snapshots
 /scripts/sqlserver/perf-*.local.json

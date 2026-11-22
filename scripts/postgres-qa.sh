@@ -43,7 +43,7 @@ INSERT INTO sales.customers VALUES ('S1','Sales customer');
 SQL
 docker exec dbplayground-pg-multidb-qa psql -U postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE analytics_qa'
 docker exec dbplayground-pg-multidb-qa psql -U postgres -d analytics_qa -v ON_ERROR_STOP=1 -c 'CREATE TABLE public.database_marker(id integer PRIMARY KEY); INSERT INTO public.database_marker VALUES (1)'
-cargo test --manifest-path src-tauri/Cargo.toml live_postgres_ -- --ignored --nocapture
+cargo test --manifest-path src/Cargo.toml live_postgres_ -- --ignored --nocapture
 if "$keep"; then
   trap - EXIT INT TERM
   echo "Fixtures retained for desktop QA: dbplayground-pg-qa, dbplayground-pg-multidb-qa"
