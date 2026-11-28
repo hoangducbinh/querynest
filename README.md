@@ -15,27 +15,20 @@ cargo dev
 To check, test, or build a release:
 
 ```sh
-cargo check --manifest-path src/Cargo.toml
-cargo test --manifest-path src/Cargo.toml --lib
-cargo build --release --manifest-path src/Cargo.toml
+cargo check
+cargo test --lib
+cargo build --release
 ```
-
-For automatic restarts during development, run this from the repository root
-with `watchexec` installed:
-
-```sh
-cargo watch-dev
-```
-
-On macOS, install the watcher once with `brew install watchexec`.
-Saving Rust source or Cargo files rebuilds and restarts the app. Press Ctrl+C to stop.
 
 ## Current scope
 
 - Configure, test, and connect PostgreSQL / SQL Server connections.
 - Use the connection picker in the bottom task bar to choose a server and
   database for the active tab. Changing either clears that tab's previous
-  results. Other tabs keep their database selection.
+  results. Other tabs keep their database selection. New tabs and files opened
+  from SQL Folder inherit the active tab's server and database in that pane.
+  Disconnect hides the server from the picker; reconnecting the same configuration
+  reuses its workspace and preserves SQL tabs and their database selections.
 - Select a connection/database and search a virtualized list of tables and views,
   sorted by schema and name. Right-click a table for SQL/DDL actions.
 - Click a table to open a dialect-specific SELECT query limited to 1,000 rows.
@@ -62,6 +55,8 @@ Saving Rust source or Cargo files rebuilds and restarts the app. Press Ctrl+C to
   Cmd/Ctrl+Shift+T reopens the last closed SQL tab with its SQL and database.
 - Drag a SQL tab onto another tab to reorder it or move it to another pane.
   Drop it on empty space in another pane's tab bar to append it.
+- Split moves the current tab into the other pane without creating a new SQL tab.
+  If it is the only tab, the source pane stays empty until you open or move a tab into it.
 - Drag the vertical divider between split panes to resize them, or double-click
   it to restore equal widths. A pane closes when its last tab is closed or moved.
 - Use the Stop icon in Results to cancel a running query.
@@ -72,7 +67,7 @@ Saving Rust source or Cargo files rebuilds and restarts the app. Press Ctrl+C to
   selected folder. Drag SQL files onto any visible folder, including the root. Right-click a file or folder to
   rename or delete it. New names accept ASCII letters and digits.
 - Type a SQL snippet abbreviation on its own line (for example, `ssf`) and
-  accept the suggestion with Tab or Enter. Edit abbreviations and SQL in the Snippets
+  press Space to expand the complete abbreviation (or Tab to accept a suggestion). Edit abbreviations and SQL in the Snippets
   dialog. Edits apply to all SQL tabs.
 - Cmd/Ctrl+F finds text in the active SQL tab, Cmd/Ctrl+H opens Find and Replace,
   and Cmd/Ctrl+G goes to a line number.
@@ -85,6 +80,31 @@ Saving Rust source or Cargo files rebuilds and restarts the app. Press Ctrl+C to
   the active tab, edit connections, or disconnect.
 - Drag the divider above results to change editor/result proportions.
 
+## Import Excel to SQL
+
+Click the spreadsheet icon in the bottom task bar to import `.xlsx`, `.xls`,
+`.xlsb`, or `.xlsm` into the current SQL workspace. Select a worksheet, then choose
+an existing table from the loaded catalog or enter its schema and table name.
+The first data row supplies column headers. Match source columns to destination
+columns, uncheck **Use** to skip a column, and select **Text** to quote a value as
+text. Text cells retain leading zeros; numeric display formats are not imported.
+
+Choose **INSERT** or **UPDATE**. UPDATE requires one or more **Key** columns and
+at least one non-key column. Composite keys are supported; empty keys and repeated
+key values are rejected. Keys are used in WHERE and excluded from SET. When a
+catalog table is selected, matching columns and primary keys are suggested;
+generated/read-only columns are initially excluded and can be reviewed manually.
+
+Click **Preview SQL**, review or edit the generated script, then **Open SQL tab**.
+The new tab retains the server and database selected when import was opened.
+No SQL executes automatically and the workbook is never modified.
+
+Blank cells become SQL NULL; empty text stays empty text. Strings, booleans,
+numbers, and Excel dates are supported. Formula cells use cached values from the
+saved workbook; recalculate and save in Excel first. Cell errors and elapsed
+durations must be corrected or converted to text before import. Current limits
+are 50 MB per workbook, 1,000,000 cells per sheet, and 20 MB of generated SQL.
+
 ## Responsiveness
 
 SQL edits update memory immediately. Workspace snapshots are queued after a
@@ -96,8 +116,8 @@ repeated grid work while editing. Cell previews are bounded to 256 characters.
 Copy reads the complete values on demand.
 All fetched rows remain scrollable; the previous 250-row UI cutoff is removed.
 
-After the release build, run `src/target/release/max-learning` (or
-`src/target/release/max-learning.exe` on Windows).
+After the release build, run `target/release/max-learning` (or
+`target/release/max-learning.exe` on Windows).
 
 The Data navigation entry is hidden for now. Data grid editing and schema editing
 code remain available for later development. The embedded terminal is no longer
@@ -115,10 +135,12 @@ does not undo committed writes or automatically roll back an explicit transactio
 
 ## Source layout
 
-- `src/src/ui`: native SQL workspace, explorer, dialogs, and retained Data UI.
-- `src/src/postgres.rs`, `mssql.rs`: native database drivers.
-- `src/src/storage.rs`, `models.rs`: native persistence and workspace models.
-- `src/src/sql_utils.rs`: SQL splitting, templates, formatting, and exports.
+- `src/ui`: native SQL workspace, explorer, dialogs, and retained Data UI.
+- `src/postgres.rs`, `mssql.rs`: native database drivers.
+- `src/storage.rs`, `models.rs`: native persistence and workspace models.
+- `src/sql_utils.rs`: SQL splitting, templates, formatting, and exports.
+- `vendor/`: patched dependencies required by the native runtime.
+- `.cargo/config.toml`: development command alias.
 - `scripts/`: native database fixtures and SQL stress queries.
 
 Native fixture instructions are in [scripts/sqlserver/README.md](scripts/sqlserver/README.md)
@@ -129,7 +151,7 @@ and `scripts/postgres-qa.sh`. Live database tests require disposable test server
 Connect to a disposable database and create a tab containing:
 
 ```sql
-SELECT 'Tiếng Việt 😀' AS selected_text;
+SELECT 'English text 😀' AS selected_text;
 SELECT 2 AS other_query;
 ```
 
@@ -140,17 +162,8 @@ SELECT 2 AS other_query;
 - Repeat in each split pane to verify execution uses the focused pane’s editor.
 - Open connection settings and press the shortcut: no background SQL should run.
 
-## Native UI QA
+## UI profiling
 
-The `sql_workspace_qa` Cargo example opens a read-only session against the local
-`AdventureWorksLT2019_Test` fixture. Set `SQLSERVER_TEST_PASSWORD` in the process
-environment and `MAX_LEARNING_CONFIG_DIR` to a disposable, isolated directory.
-The harness never writes the password or loads the user's normal workspace.
-
-```sh
-cargo run --manifest-path src/Cargo.toml --example sql_workspace_qa
-```
-
-Set `MAX_LEARNING_PROFILE_UI=1` to print visible row/column ranges, cell-build
-counts, preview cache misses, and cell-build time. These diagnostics measure cell
-preparation, not total frame time or FPS.
+Set `MAX_LEARNING_PROFILE_UI=1` when running `cargo dev` to print visible
+row/column ranges, cell-build counts, preview cache misses, and cell-build time.
+These diagnostics measure cell preparation, not total frame time or FPS.
