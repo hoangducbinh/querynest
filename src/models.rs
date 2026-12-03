@@ -224,9 +224,16 @@ pub struct SqlTab {
 
 impl SqlTab {
     pub(crate) fn target_database<'a>(&'a self, connection_database: &'a str) -> &'a str {
-        self.query_database.as_deref().or_else(|| {
-            if self.connection_id.is_none() { self.database.as_deref() } else { None }
-        }).unwrap_or(connection_database)
+        self.query_database
+            .as_deref()
+            .or_else(|| {
+                if self.connection_id.is_none() {
+                    self.database.as_deref()
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(connection_database)
     }
 }
 
@@ -264,7 +271,10 @@ pub struct SqlTabResults {
 
 impl Default for SqlTabResults {
     fn default() -> Self {
-        Self { open: true, height: None }
+        Self {
+            open: true,
+            height: None,
+        }
     }
 }
 
@@ -279,19 +289,34 @@ pub struct SqlLayout {
 
 impl SqlLayout {
     pub(crate) fn active_pane(&self) -> Option<&SqlPaneGroup> {
-        self.groups.iter().find(|group| group.id == self.active_group_id)
+        self.groups
+            .iter()
+            .find(|group| group.id == self.active_group_id)
             .or_else(|| self.groups.first())
     }
 
     pub(crate) fn remove_empty_panes(&mut self) {
         self.groups.retain(|group| !group.tab_ids.is_empty());
-        if !self.groups.iter().any(|group| group.id == self.active_group_id) {
-            self.active_group_id = self.groups.first().map(|group| group.id.clone()).unwrap_or_default();
+        if !self
+            .groups
+            .iter()
+            .any(|group| group.id == self.active_group_id)
+        {
+            self.active_group_id = self
+                .groups
+                .first()
+                .map(|group| group.id.clone())
+                .unwrap_or_default();
         }
     }
 
     /// Keep the source pane available when splitting its only tab.
-    pub(crate) fn split_tab_to_pane(&mut self, source_id: &str, tab_id: &str, destination_id: &str) -> bool {
+    pub(crate) fn split_tab_to_pane(
+        &mut self,
+        source_id: &str,
+        tab_id: &str,
+        destination_id: &str,
+    ) -> bool {
         let source = self.groups.iter().position(|group| group.id == source_id);
         let empty_source = source.and_then(|index| {
             (self.groups[index].tab_ids.len() == 1).then(|| (index, self.groups[index].clone()))
@@ -321,11 +346,18 @@ impl SqlLayout {
         let Some(source) = self.groups.iter().position(|group| group.id == source_id) else {
             return false;
         };
-        let Some(destination) = self.groups.iter().position(|group| group.id == destination_id)
+        let Some(destination) = self
+            .groups
+            .iter()
+            .position(|group| group.id == destination_id)
         else {
             return false;
         };
-        let Some(from) = self.groups[source].tab_ids.iter().position(|id| id == tab_id) else {
+        let Some(from) = self.groups[source]
+            .tab_ids
+            .iter()
+            .position(|id| id == tab_id)
+        else {
             return false;
         };
         let destination_tabs = &self.groups[destination].tab_ids;
@@ -370,10 +402,21 @@ mod sql_layout_tests {
     fn splitting_only_tab_keeps_two_panes_without_creating_tabs() {
         let mut layout = SqlLayout {
             groups: vec![
-                SqlPaneGroup { id: "left".into(), tab_ids: vec!["query".into()], active_tab_id: "query".into(), results: None },
-                SqlPaneGroup { id: "right".into(), tab_ids: vec![], active_tab_id: String::new(), results: None },
+                SqlPaneGroup {
+                    id: "left".into(),
+                    tab_ids: vec!["query".into()],
+                    active_tab_id: "query".into(),
+                    results: None,
+                },
+                SqlPaneGroup {
+                    id: "right".into(),
+                    tab_ids: vec![],
+                    active_tab_id: String::new(),
+                    results: None,
+                },
             ],
-            active_group_id: "left".into(), split_ratio: None,
+            active_group_id: "left".into(),
+            split_ratio: None,
         };
         assert!(layout.split_tab_to_pane("left", "query", "right"));
         assert_eq!(layout.groups.len(), 2);
@@ -444,7 +487,10 @@ impl SqlSnippet {
     }
 
     pub(crate) fn body_for_engine(&self, engine: DbEngine) -> &str {
-        if engine == DbEngine::Mssql && (self.id == "select-basic" || self.id.starts_with("select-basic-")) && self.body == LEGACY_TABLE_PREVIEW_SQL {
+        if engine == DbEngine::Mssql
+            && (self.id == "select-basic" || self.id.starts_with("select-basic-"))
+            && self.body == LEGACY_TABLE_PREVIEW_SQL
+        {
             "SELECT TOP (50) *\nFROM table_name;"
         } else {
             &self.body

@@ -47,6 +47,7 @@ impl InputState {
     ///
     /// The offset is the UTF-8 offset.
     pub(super) fn select_word(&mut self, offset: usize, _: &mut Window, cx: &mut Context<Self>) {
+        self.clear_secondary_selections();
         let Some(range) = TextSelector::word_range(&self.text, offset) else {
             return;
         };

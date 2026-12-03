@@ -103,114 +103,122 @@ fn recover_query_keywords(text: &Rope) -> Vec<ByteRange<usize>> {
     let mut tokens = Vec::new();
     // Retain tokens before an incomplete string or quoted identifier.
     let _ = Tokenizer::new(&MsSqlDialect {}, &source).tokenize_with_location_into_buf(&mut tokens);
-    let mut offsets = source.char_indices().scan((1, 1), |location, (offset, ch)| {
-        let current = *location;
-        if ch == '\n' {
-            *location = (location.0 + 1, 1);
-        } else {
-            location.1 += 1;
-        }
-        Some((current, offset))
-    });
+    let mut offsets = source
+        .char_indices()
+        .scan((1, 1), |location, (offset, ch)| {
+            let current = *location;
+            if ch == '\n' {
+                *location = (location.0 + 1, 1);
+            } else {
+                location.1 += 1;
+            }
+            Some((current, offset))
+        });
     let mut select_head = false;
-    tokens.into_iter().filter_map(|token| {
-        let (word, keyword) = match &token.token {
-            Token::Whitespace(_) => return None,
-            Token::Word(word) if word.quote_style.is_none() => (&word.value, word.keyword),
-            _ => return None,
-        };
-        let is_keyword = matches!(
-            keyword,
-            Keyword::SELECT
-                | Keyword::FROM
-                | Keyword::WHERE
-                | Keyword::JOIN
-                | Keyword::INNER
-                | Keyword::LEFT
-                | Keyword::RIGHT
-                | Keyword::FULL
-                | Keyword::CROSS
-                | Keyword::OUTER
-                | Keyword::ON
-                | Keyword::USING
-                | Keyword::AS
-                | Keyword::AND
-                | Keyword::OR
-                | Keyword::NOT
-                | Keyword::NULL
-                | Keyword::IS
-                | Keyword::IN
-                | Keyword::LIKE
-                | Keyword::ILIKE
-                | Keyword::BETWEEN
-                | Keyword::EXISTS
-                | Keyword::CASE
-                | Keyword::WHEN
-                | Keyword::THEN
-                | Keyword::ELSE
-                | Keyword::END
-                | Keyword::DISTINCT
-                | Keyword::ALL
-                | Keyword::GROUP
-                | Keyword::BY
-                | Keyword::HAVING
-                | Keyword::ORDER
-                | Keyword::ASC
-                | Keyword::DESC
-                | Keyword::LIMIT
-                | Keyword::OFFSET
-                | Keyword::FETCH
-                | Keyword::NEXT
-                | Keyword::ONLY
-                | Keyword::ROWS
-                | Keyword::UNION
-                | Keyword::INTERSECT
-                | Keyword::EXCEPT
-                | Keyword::WITH
-                | Keyword::OVER
-                | Keyword::PARTITION
-                | Keyword::INSERT
-                | Keyword::INTO
-                | Keyword::VALUES
-                | Keyword::UPDATE
-                | Keyword::SET
-                | Keyword::DELETE
-                | Keyword::MERGE
-                | Keyword::CREATE
-                | Keyword::ALTER
-                | Keyword::DROP
-                | Keyword::TRUNCATE
-                | Keyword::TABLE
-                | Keyword::VIEW
-                | Keyword::INDEX
-                | Keyword::PRIMARY
-                | Keyword::KEY
-                | Keyword::FOREIGN
-                | Keyword::REFERENCES
-                | Keyword::DEFAULT
-                | Keyword::CONSTRAINT
-                | Keyword::BEGIN
-                | Keyword::COMMIT
-                | Keyword::ROLLBACK
-                | Keyword::EXEC
-                | Keyword::EXECUTE
-                | Keyword::DECLARE
-                | Keyword::RETURNING
-        ) || (select_head && keyword == Keyword::TOP);
-        select_head = match keyword {
-            Keyword::SELECT => true,
-            Keyword::ALL | Keyword::DISTINCT => select_head,
-            _ => false,
-        };
-        if !is_keyword {
-            return None;
-        }
-        let location = (token.span.start.line, token.span.start.column);
-        let (actual, start) = offsets.find(|&(position, _)| position >= location)?;
-        let end = start + word.len();
-        (actual == location && source.get(start..end).is_some_and(|value| value.eq_ignore_ascii_case(word)))
+    tokens
+        .into_iter()
+        .filter_map(|token| {
+            let (word, keyword) = match &token.token {
+                Token::Whitespace(_) => return None,
+                Token::Word(word) if word.quote_style.is_none() => (&word.value, word.keyword),
+                _ => return None,
+            };
+            let is_keyword = matches!(
+                keyword,
+                Keyword::SELECT
+                    | Keyword::FROM
+                    | Keyword::WHERE
+                    | Keyword::JOIN
+                    | Keyword::INNER
+                    | Keyword::LEFT
+                    | Keyword::RIGHT
+                    | Keyword::FULL
+                    | Keyword::CROSS
+                    | Keyword::OUTER
+                    | Keyword::ON
+                    | Keyword::USING
+                    | Keyword::AS
+                    | Keyword::AND
+                    | Keyword::OR
+                    | Keyword::NOT
+                    | Keyword::NULL
+                    | Keyword::IS
+                    | Keyword::IN
+                    | Keyword::LIKE
+                    | Keyword::ILIKE
+                    | Keyword::BETWEEN
+                    | Keyword::EXISTS
+                    | Keyword::CASE
+                    | Keyword::WHEN
+                    | Keyword::THEN
+                    | Keyword::ELSE
+                    | Keyword::END
+                    | Keyword::DISTINCT
+                    | Keyword::ALL
+                    | Keyword::GROUP
+                    | Keyword::BY
+                    | Keyword::HAVING
+                    | Keyword::ORDER
+                    | Keyword::ASC
+                    | Keyword::DESC
+                    | Keyword::LIMIT
+                    | Keyword::OFFSET
+                    | Keyword::FETCH
+                    | Keyword::NEXT
+                    | Keyword::ONLY
+                    | Keyword::ROWS
+                    | Keyword::UNION
+                    | Keyword::INTERSECT
+                    | Keyword::EXCEPT
+                    | Keyword::WITH
+                    | Keyword::OVER
+                    | Keyword::PARTITION
+                    | Keyword::INSERT
+                    | Keyword::INTO
+                    | Keyword::VALUES
+                    | Keyword::UPDATE
+                    | Keyword::SET
+                    | Keyword::DELETE
+                    | Keyword::MERGE
+                    | Keyword::CREATE
+                    | Keyword::ALTER
+                    | Keyword::DROP
+                    | Keyword::TRUNCATE
+                    | Keyword::TABLE
+                    | Keyword::VIEW
+                    | Keyword::INDEX
+                    | Keyword::PRIMARY
+                    | Keyword::KEY
+                    | Keyword::FOREIGN
+                    | Keyword::REFERENCES
+                    | Keyword::DEFAULT
+                    | Keyword::CONSTRAINT
+                    | Keyword::BEGIN
+                    | Keyword::COMMIT
+                    | Keyword::ROLLBACK
+                    | Keyword::EXEC
+                    | Keyword::EXECUTE
+                    | Keyword::DECLARE
+                    | Keyword::RETURNING
+            ) || (select_head && keyword == Keyword::TOP);
+            select_head = match keyword {
+                Keyword::SELECT => true,
+                Keyword::ALL | Keyword::DISTINCT => select_head,
+                _ => false,
+            };
+            if !is_keyword {
+                return None;
+            }
+            let location = (token.span.start.line, token.span.start.column);
+            let (actual, start) = offsets.find(|&(position, _)| position >= location)?;
+            let end = start + word.len();
+            (actual == location
+                && source
+                    .get(start..end)
+                    .is_some_and(|value| value.eq_ignore_ascii_case(word)))
             .then_some(start..end)
-    }).collect()
+        })
+        .collect()
 }
 
 pub(super) struct SqlCompletion {
@@ -285,7 +293,8 @@ impl CompletionProvider for SqlCompletion {
                         };
                         Some((connection.source.kind, schema))
                     });
-                    let engine = target.map(|(engine, _)| engine)
+                    let engine = target
+                        .map(|(engine, _)| engine)
                         .or_else(|| owner.map(|(workspace, _)| workspace.source.kind))
                         .unwrap_or(DbEngine::Postgres);
                     let dialect: &dyn Dialect = match engine {
@@ -297,12 +306,20 @@ impl CompletionProvider for SqlCompletion {
                     };
                     let mut snippets = if app.preferences.snippets_enabled
                         && !prefix.is_empty()
-                        && before.rsplit('\n').next().is_some_and(|line| line.trim().is_empty())
+                        && before
+                            .rsplit('\n')
+                            .next()
+                            .is_some_and(|line| line.trim().is_empty())
                         && context.qualifier.is_none()
                         && !context.relation_position
                         && !context.on_position
                     {
-                        collect_snippet_items(&app.preferences.global_snippets, engine, &prefix, range)
+                        collect_snippet_items(
+                            &app.preferences.global_snippets,
+                            engine,
+                            &prefix,
+                            range,
+                        )
                     } else {
                         Vec::new()
                     };
@@ -355,30 +372,33 @@ fn collect_snippet_items(
     range: Range,
 ) -> Vec<CompletionItem> {
     let mut seen = HashSet::new();
-    let mut items: Vec<_> = snippets.iter().filter_map(|snippet| {
-        let abbreviation = snippet.prefix.to_ascii_lowercase();
-        if !abbreviation.starts_with(prefix)
-            || (prefix.len() < 2 && abbreviation != prefix)
-            || snippet.body.trim().is_empty()
-            || !seen.insert(abbreviation)
-        {
-            return None;
-        }
-        Some(CompletionItem {
-            label: snippet.prefix.clone(),
-            detail: Some(if snippet.label.eq_ignore_ascii_case(&snippet.prefix) {
-                "SQL snippet".into()
-            } else {
-                snippet.label.clone()
-            }),
-            kind: Some(CompletionItemKind::SNIPPET),
-            text_edit: Some(CompletionTextEdit::Edit(TextEdit {
-                range,
-                new_text: snippet.body_for_engine(engine).to_owned(),
-            })),
-            ..Default::default()
+    let mut items: Vec<_> = snippets
+        .iter()
+        .filter_map(|snippet| {
+            let abbreviation = snippet.prefix.to_ascii_lowercase();
+            if !abbreviation.starts_with(prefix)
+                || (prefix.len() < 2 && abbreviation != prefix)
+                || snippet.body.trim().is_empty()
+                || !seen.insert(abbreviation)
+            {
+                return None;
+            }
+            Some(CompletionItem {
+                label: snippet.prefix.clone(),
+                detail: Some(if snippet.label.eq_ignore_ascii_case(&snippet.prefix) {
+                    "SQL snippet".into()
+                } else {
+                    snippet.label.clone()
+                }),
+                kind: Some(CompletionItemKind::SNIPPET),
+                text_edit: Some(CompletionTextEdit::Edit(TextEdit {
+                    range,
+                    new_text: snippet.body_for_engine(engine).to_owned(),
+                })),
+                ..Default::default()
+            })
         })
-    }).collect();
+        .collect();
     items.sort_by_key(|item| !item.label.eq_ignore_ascii_case(prefix));
     items.truncate(MAX_SUGGESTIONS);
     items
@@ -507,7 +527,7 @@ fn completion_identifier(engine: DbEngine, name: &str) -> String {
     {
         name.to_owned()
     } else {
-        crate::sql_utils::quote_identifier(DbEngine::Postgres, name)
+        crate::sql::utils::quote_identifier(DbEngine::Postgres, name)
     }
 }
 
@@ -682,14 +702,16 @@ fn collect_items(
             }
         }
     }
-    if !after_table_keyword && qualifier.is_some_and(|name| {
-        relations.iter().any(|relation| {
-            relation
-                .alias
-                .as_ref()
-                .is_some_and(|alias| alias.eq_ignore_ascii_case(name))
+    if !after_table_keyword
+        && qualifier.is_some_and(|name| {
+            relations.iter().any(|relation| {
+                relation
+                    .alias
+                    .as_ref()
+                    .is_some_and(|alias| alias.eq_ignore_ascii_case(name))
+            })
         })
-    }) {
+    {
         return items;
     }
     if qualifier.is_none() && !after_table_keyword {
@@ -933,25 +955,27 @@ mod tests {
             let styles = highlighter.styles(&(0..sql.len()), &HighlightTheme::default_light());
             assert!(styles.iter().all(|(range, _)| range.end <= sql.len()));
         }
-        let context = completion_context(&MsSqlDialect {}, "SELECT * FROM StressTest.", "").unwrap();
+        let context =
+            completion_context(&MsSqlDialect {}, "SELECT * FROM StressTest.", "").unwrap();
         assert_eq!(context.qualifier.as_deref(), Some("StressTest"));
         assert!(context.relation_position);
     }
 
     #[test]
-    fn sql_server_light_palette_uses_classic_category_colors() {
+    fn sql_palette_uses_readable_dark_category_colors() {
         register_sql_language();
         let source = "SELECT COUNT(*) FROM sys.objects WHERE name = 'report'; -- comment";
-        let theme = crate::ui::theme::sql_server_highlight_theme(false);
+        let theme =
+            crate::ui::theme::appearance_highlight_theme(crate::appearance::ThemeChoice::DarkPlus);
         let mut highlighter = SyntaxHighlighter::new("sql");
         highlighter.update(None, &Rope::from_str(source));
         let styles = highlighter.styles(&(0..source.len()), &theme);
         for (token, rgb) in [
-            ("SELECT", 0x0000ff),
-            ("COUNT", 0xff00ff),
-            ("sys", 0x008000),
-            ("'report'", 0xff0000),
-            ("-- comment", 0x008000),
+            ("SELECT", 0x569cd6),
+            ("COUNT", 0xdcdcaa),
+            ("sys", 0x4ec9b0),
+            ("'report'", 0xce9178),
+            ("-- comment", 0x74a065),
         ] {
             let start = source.find(token).unwrap();
             assert!(
@@ -965,7 +989,7 @@ mod tests {
                                 && (color.l - expected.l).abs() < 0.001
                         })
                 }),
-                "missing classic color for {token}"
+                "missing muted category color for {token}"
             );
         }
     }
@@ -1012,7 +1036,8 @@ mod tests {
         );
         let mut highlighter = SyntaxHighlighter::new("sql");
         highlighter.update(None, &Rope::from_str(sql));
-        let theme = crate::ui::theme::sql_server_highlight_theme(false);
+        let theme =
+            crate::ui::theme::appearance_highlight_theme(crate::appearance::ThemeChoice::DarkPlus);
         let keyword_color = theme.style("keyword").unwrap().color;
         let mut start = 0;
         for line in sql.lines() {
@@ -1021,9 +1046,14 @@ mod tests {
             for keyword in ["select", "top", "from", "where", "order", "by", "desc"] {
                 if let Some(offset) = line.find(keyword) {
                     let offset = start + offset;
-                    assert!(styles.iter().any(|(span, style)| {
-                        span.start <= offset && span.end >= offset + keyword.len() && style.color == keyword_color
-                    }), "missing {keyword} color on {line} at {offset}");
+                    assert!(
+                        styles.iter().any(|(span, style)| {
+                            span.start <= offset
+                                && span.end >= offset + keyword.len()
+                                && style.color == keyword_color
+                        }),
+                        "missing {keyword} color on {line} at {offset}"
+                    );
                 }
             }
             start = end + 1;
@@ -1095,19 +1125,32 @@ mod tests {
     #[test]
     fn snippet_completion_expands_dbforge_abbreviations_and_keeps_custom_sql() {
         let defaults = crate::models::default_sql_snippets();
-        let preview = defaults.iter().find(|snippet| snippet.prefix == "ssf").unwrap();
+        let preview = defaults
+            .iter()
+            .find(|snippet| snippet.prefix == "ssf")
+            .unwrap();
         let replacement = |item: CompletionItem| match item.text_edit.unwrap() {
             CompletionTextEdit::Edit(edit) => edit.new_text,
             _ => panic!("expected snippet to replace the abbreviation"),
         };
         let sql_server = collect_snippet_items(&defaults, DbEngine::Mssql, "ssf", Range::default());
-        assert_eq!(replacement(sql_server.into_iter().next().unwrap()), "SELECT * FROM ");
-        let postgres = collect_snippet_items(&defaults, DbEngine::Postgres, "ssf", Range::default());
-        assert_eq!(replacement(postgres.into_iter().next().unwrap()), preview.body);
+        assert_eq!(
+            replacement(sql_server.into_iter().next().unwrap()),
+            "SELECT * FROM "
+        );
+        let postgres =
+            collect_snippet_items(&defaults, DbEngine::Postgres, "ssf", Range::default());
+        assert_eq!(
+            replacement(postgres.into_iter().next().unwrap()),
+            preview.body
+        );
 
-        let add_column = collect_snippet_items(&defaults, DbEngine::Mssql, "addcolumn", Range::default());
-        assert_eq!(replacement(add_column.into_iter().next().unwrap()),
-            "ALTER TABLE table_name\nADD column_name varchar(100);");
+        let add_column =
+            collect_snippet_items(&defaults, DbEngine::Mssql, "addcolumn", Range::default());
+        assert_eq!(
+            replacement(add_column.into_iter().next().unwrap()),
+            "ALTER TABLE table_name\nADD column_name varchar(100);"
+        );
 
         let mut custom = preview.clone();
         custom.body = "SELECT 1;".into();

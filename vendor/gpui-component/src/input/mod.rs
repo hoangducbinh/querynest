@@ -17,6 +17,7 @@ mod search;
 mod state;
 mod text_wrapper;
 mod selection;
+mod multi_cursor;
 
 pub(crate) use clear_button::*;
 pub use cursor::*;

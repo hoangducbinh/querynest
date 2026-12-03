@@ -6,12 +6,13 @@ use gpui::{
     div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Disableable, Icon, Selectable, Sizable,
+    Disableable, Icon, Sizable,
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
 };
 
 pub(super) const TASK_BAR_HEIGHT: f32 = 26.0;
+pub(super) const TOOLBAR_HEIGHT: f32 = 34.0;
 
 fn compact_label(text: &str) -> String {
     if text.chars().count() <= 24 {
@@ -40,7 +41,11 @@ impl MaxLearningApp {
             .filter(|db| !db.is_empty());
         let window_title = active_tab.map(|(_, tab)| tab.name.clone());
         let connected = ws.is_some_and(|w| w.is_connected());
-        let leading_inset = if cfg!(target_os = "macos") { 76.0 } else { 12.0 };
+        let leading_inset = if cfg!(target_os = "macos") {
+            76.0
+        } else {
+            12.0
+        };
 
         div()
             .id("sql-toolbar")
@@ -50,7 +55,7 @@ impl MaxLearningApp {
                     cx.stop_propagation();
                 }
             })
-            .h(px(34.0))
+            .h(px(TOOLBAR_HEIGHT))
             .flex_shrink_0()
             .px(px(12.0))
             .bg(p.header)
@@ -69,7 +74,7 @@ impl MaxLearningApp {
                     .items_center()
                     .justify_center()
                     .gap(px(6.0))
-                    .text_size(px(12.0))
+                    .text_size(px(12.5))
                     .map(|el| match ws {
                         Some(workspace) => el
                             .child(
@@ -120,6 +125,116 @@ impl MaxLearningApp {
             .child(div().flex_1().min_w(px(leading_inset)))
     }
 
+    pub(super) fn render_connection_info(&self, p: WorkspacePalette) -> impl IntoElement {
+        let tab = self.active_results_tab();
+        let connection = match tab {
+            Some((workspace, tab)) => self.sql_tab_connection(workspace, tab),
+            None => self.active_workspace(),
+        };
+        let panel = div()
+            .id("connection-info-panel")
+            .w(px(264.0))
+            .max_w(gpui::relative(0.36))
+            .flex_shrink_0()
+            .h_full()
+            .overflow_y_scroll()
+            .bg(p.sidebar)
+            .border_r_1()
+            .border_color(p.line)
+            .p(px(14.0))
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .text_size(px(14.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Connection details"),
+            );
+        let Some(connection) = connection else {
+            return panel.child(
+                div()
+                    .text_color(p.muted)
+                    .child("Choose a connection to see its details."),
+            );
+        };
+        let config = &connection.source.config;
+        let database = tab.map_or(config.database.as_str(), |(_, tab)| {
+            tab.target_database(&config.database)
+        });
+        let row =
+            |label, value: String| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(p.secondary)
+                            .child(label),
+                    )
+                    .child(div().text_size(px(13.0)).text_color(p.text).child(
+                        if value.is_empty() {
+                            "—".into()
+                        } else {
+                            value
+                        },
+                    ))
+            };
+        panel
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(connection.name.clone())
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(if connection.is_connected() {
+                                p.green
+                            } else {
+                                p.muted
+                            })
+                            .child(if connection.is_connected() {
+                                "Connected"
+                            } else {
+                                "Disconnected"
+                            }),
+                    ),
+            )
+            .child(row("Engine", config.engine.label().into()))
+            .child(row("Host", config.host.clone()))
+            .child(row("Port", config.port.to_string()))
+            .child(row("Database", database.into()))
+            .child(row("User", config.user.clone()))
+            .child(row(
+                "Read-only mode",
+                if config.read_only { "On" } else { "Off" }.into(),
+            ))
+            .map(|panel| match config.engine {
+                crate::models::DbEngine::Postgres => {
+                    panel.child(row("SSL mode", config.ssl_mode.clone()))
+                }
+                crate::models::DbEngine::Mssql => panel
+                    .child(row("Authentication", config.auth.clone()))
+                    .child(row(
+                        "Request encryption",
+                        if config.encrypt { "Yes" } else { "No" }.into(),
+                    ))
+                    .child(row(
+                        "Trust server certificate",
+                        if config.trust_certificate {
+                            "Yes"
+                        } else {
+                            "No"
+                        }
+                        .into(),
+                    )),
+            })
+    }
+
     pub fn render_task_bar(&self, p: WorkspacePalette, cx: &mut Context<Self>) -> impl IntoElement {
         let workspace = self.active_workspace();
         let active_tab = self.active_results_tab();
@@ -127,17 +242,6 @@ impl MaxLearningApp {
         let split = workspace
             .and_then(|ws| ws.sql_layout.as_ref())
             .is_some_and(|layout| layout.groups.len() > 1);
-
-        let task_button = |action: TaskAction, image, label, cx: &mut Context<Self>| {
-            Button::new(action.id())
-                .ghost()
-                .xsmall()
-                .icon(icon(image))
-                .tooltip(self.task_shortcut_tooltip(action, label))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.run_task_action(action, window, cx);
-                }))
-        };
 
         div()
             .id("workspace-task-bar")
@@ -154,109 +258,177 @@ impl MaxLearningApp {
                 Some((workspace, tab)) => bar
                     .child(self.render_tab_connection_picker(workspace, tab, p, cx))
                     .child(self.render_tab_database_picker(workspace, tab, p, cx)),
-                None => bar.child(
-                    Button::new("connection")
-                        .ghost()
-                        .xsmall()
-                        .tooltip(self.task_shortcut_tooltip(
-                            TaskAction::Connection,
-                            "Connection settings",
-                        ))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.run_task_action(TaskAction::Connection, window, cx);
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(5.0))
-                                .text_size(px(11.0))
-                                .text_color(p.secondary)
-                                .child(div().size(px(5.0)).rounded_full().bg(p.muted))
-                                .child("Connect server…"),
-                        ),
-                ),
+                None => {
+                    bar.child(
+                        Button::new("connection")
+                            .ghost()
+                            .xsmall()
+                            .tooltip(self.task_shortcut_tooltip(
+                                TaskAction::Connection,
+                                "Connection settings",
+                            ))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.run_task_action(TaskAction::Connection, window, cx);
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.0))
+                                    .text_size(px(12.5))
+                                    .text_color(p.secondary)
+                                    .child(div().size(px(5.0)).rounded_full().bg(p.muted))
+                                    .child("Connect server…"),
+                            ),
+                    )
+                }
             })
-            .child(
-                div()
-                    .w(px(1.0))
-                    .h(px(12.0))
-                    .mx(px(5.0))
-                    .flex_shrink_0()
-                    .bg(p.line),
-            )
-            .child(
-                task_button(
-                    TaskAction::Split,
-                    "icons/columns-2.svg",
-                    if split {
-                        "Merge SQL panes"
-                    } else {
-                        "Split SQL editor"
-                    },
-                    cx,
-                )
-                .selected(split)
-                .disabled(workspace.is_none()),
-            )
-            .child(
-                task_button(
-                    TaskAction::Results,
-                    "icons/panel-bottom.svg",
-                    if results_open {
-                        "Hide results"
-                    } else {
-                        "Show results"
-                    },
-                    cx,
-                )
-                .selected(results_open)
-                .disabled(active_tab.is_none()),
-            )
-            .child(
-                task_button(
-                    TaskAction::Files,
-                    "icons/folder-open.svg",
-                    if self.sql_files_open {
-                        "Hide SQL Folder"
-                    } else {
-                        "Open SQL Folder"
-                    },
-                    cx,
-                )
-                .selected(self.sql_files_open),
-            )
-            .child(
-                Button::new("import-excel").ghost().xsmall()
-                    .icon(icon("icons/file-spreadsheet.svg"))
-                    .tooltip("Import Excel → INSERT / UPDATE SQL")
-                    .disabled(workspace.is_none() || self.excel_import.is_some())
-                    .on_click(cx.listener(|app, _, window, cx| app.open_excel_import(window, cx))),
-            )
             .child(div().flex_1())
-            .child(
-                task_button(
-                    TaskAction::Shortcuts,
-                    "icons/keyboard.svg",
-                    "Input settings",
-                    cx,
-                )
-                .selected(self.shortcut_dialog.is_some() || self.snippet_dialog.open),
-            )
-            .child(task_button(
-                TaskAction::Appearance,
-                if p.is_dark {
-                    "icons/sun.svg"
-                } else {
-                    "icons/moon.svg"
-                },
-                if p.is_dark {
-                    "Switch to light theme"
-                } else {
-                    "Switch to dark theme"
-                },
-                cx,
-            ))
+            .child({
+                use crate::appearance::ThemeChoice;
+                let view = cx.weak_entity();
+                let current = self.preferences.theme;
+                let explorer_open = self.explorer_open;
+                let files_open = self.sql_files_open;
+                let has_active_tab = active_tab.is_some();
+                let connection_info_open = self.connection_info_open;
+                let has_workspace = workspace.is_some();
+                let can_import = has_workspace && self.excel_import.is_none();
+                Button::new("settings")
+                    .ghost()
+                    .xsmall()
+                    .icon(icon("icons/settings.svg"))
+                    .tooltip("Settings")
+                    .dropdown_menu(move |menu, window, cx| {
+                        let explorer = view.clone();
+                        let results = view.clone();
+                        let files = view.clone();
+                        let details = view.clone();
+                        let panes = view.clone();
+                        let import = view.clone();
+                        let settings = view.clone();
+                        let view = view.clone();
+                        menu.item(
+                            PopupMenuItem::new("Object Explorer")
+                                .icon(icon("icons/catalog-table.svg"))
+                                .checked(explorer_open)
+                                .on_click(move |_, _, cx| {
+                                    let _ = explorer.update(cx, |app, cx| {
+                                        app.explorer_open = !app.explorer_open;
+                                        app.connection_info_open = false;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(if results_open {
+                                "Hide results"
+                            } else {
+                                "Show results"
+                            })
+                            .icon(icon("icons/panel-bottom.svg"))
+                            .checked(results_open)
+                            .disabled(!has_active_tab)
+                            .on_click(move |_, window, cx| {
+                                let _ = results.update(cx, |app, cx| {
+                                    app.run_task_action(TaskAction::Results, window, cx);
+                                });
+                            }),
+                        )
+                        .item(
+                            PopupMenuItem::new(if files_open {
+                                "Hide SQL Folder"
+                            } else {
+                                "Open SQL Folder"
+                            })
+                            .icon(icon("icons/folder-open.svg"))
+                            .checked(files_open)
+                            .on_click(move |_, window, cx| {
+                                let _ = files.update(cx, |app, cx| {
+                                    app.run_task_action(TaskAction::Files, window, cx);
+                                });
+                            }),
+                        )
+                        .item(
+                            PopupMenuItem::new("Connection details")
+                                .icon(icon("icons/info.svg"))
+                                .checked(connection_info_open)
+                                .on_click(move |_, _, cx| {
+                                    let _ = details.update(cx, |app, cx| {
+                                        app.connection_info_open = !app.connection_info_open;
+                                        app.explorer_open = false;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(if split {
+                                "Merge SQL panes"
+                            } else {
+                                "Split SQL editor"
+                            })
+                            .icon(icon("icons/columns-2.svg"))
+                            .checked(split)
+                            .disabled(!has_workspace)
+                            .on_click(move |_, window, cx| {
+                                let _ = panes.update(cx, |app, cx| {
+                                    app.run_task_action(TaskAction::Split, window, cx);
+                                });
+                            }),
+                        )
+                        .item(
+                            PopupMenuItem::new("Import Excel → INSERT / UPDATE SQL")
+                                .icon(icon("icons/file-spreadsheet.svg"))
+                                .disabled(!can_import)
+                                .on_click(move |_, window, cx| {
+                                    let import = import.clone();
+                                    window.defer(cx, move |window, cx| {
+                                        let _ = import.update(cx, |app, cx| {
+                                            app.open_excel_import(window, cx);
+                                        });
+                                    });
+                                }),
+                        )
+                        .separator()
+                        .item(PopupMenuItem::new("Input settings").on_click(
+                            move |_, window, cx| {
+                                let _ = settings.update(cx, |app, cx| {
+                                    app.run_task_action(TaskAction::Shortcuts, window, cx)
+                                });
+                            },
+                        ))
+                        .submenu(
+                            "Theme",
+                            window,
+                            cx,
+                            move |mut menu, _, _| {
+                                for (choice, label) in ThemeChoice::OPTIONS {
+                                    let view = view.clone();
+                                    menu = menu.item(
+                                        PopupMenuItem::new(label)
+                                            .checked(current == choice)
+                                            .on_click(move |_, _, cx| {
+                                                let _ = view.update(cx, |app, cx| {
+                                                    app.preferences.theme = choice;
+                                                    app.preferences.appearance =
+                                                        choice.appearance();
+                                                    crate::storage::save_preferences(
+                                                        &app.preferences,
+                                                    );
+                                                    super::theme::sync_gpui_theme(
+                                                        &app.preferences,
+                                                        cx,
+                                                    );
+                                                    cx.refresh_windows();
+                                                });
+                                            }),
+                                    );
+                                }
+                                menu
+                            },
+                        )
+                    })
+            })
     }
 
     fn render_tab_connection_picker(
@@ -299,7 +471,8 @@ impl MaxLearningApp {
             .collect();
         let (owner_id, tab_id) = (workspace.id.clone(), tab.id.clone());
         let view = cx.weak_entity();
-        let name = target.filter(|ws| ws.is_connected())
+        let name = target
+            .filter(|ws| ws.is_connected())
             .map_or_else(|| "Choose connection".into(), |ws| compact_label(&ws.name));
         let status_color = if current_connected {
             palette.green
@@ -316,7 +489,7 @@ impl MaxLearningApp {
                     .flex()
                     .items_center()
                     .gap(px(5.0))
-                    .text_size(px(11.0))
+                    .text_size(px(12.5))
                     .child(div().size(px(5.5)).rounded_full().bg(status_color))
                     .child(
                         div()
@@ -351,12 +524,7 @@ impl MaxLearningApp {
                         if !is_current {
                             let _ = select_view.update(cx, |app, cx| {
                                 app.set_sql_tab_connection(
-                                    &owner_id,
-                                    &group_id,
-                                    &tab_id,
-                                    &select_id,
-                                    None,
-                                    cx,
+                                    &owner_id, &group_id, &tab_id, &select_id, None, cx,
                                 );
                             });
                         }
@@ -462,9 +630,13 @@ impl MaxLearningApp {
             .as_ref()
             .and_then(crate::models::SqlLayout::active_pane)
             .map_or_else(|| "pane-default".into(), |group| group.id.clone());
-        let connection = self.sql_tab_connection(workspace, tab).filter(|ws| ws.is_connected());
-        let current = connection
-            .map(|server| tab.target_database(&server.source.config.database).to_owned());
+        let connection = self
+            .sql_tab_connection(workspace, tab)
+            .filter(|ws| ws.is_connected());
+        let current = connection.map(|server| {
+            tab.target_database(&server.source.config.database)
+                .to_owned()
+        });
         let mut databases = Vec::new();
         if let Some(server) = connection {
             databases.clone_from(&server.source.available_databases);
@@ -496,7 +668,7 @@ impl MaxLearningApp {
                     .flex()
                     .items_center()
                     .gap(px(4.5))
-                    .text_size(px(11.0))
+                    .text_size(px(12.5))
                     .child(
                         icon("icons/database.svg")
                             .size(px(11.5))
@@ -550,5 +722,4 @@ impl MaxLearningApp {
                 menu
             })
     }
-
 }

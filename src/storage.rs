@@ -2,7 +2,7 @@ use crate::models::{
     ConnectionProfile, DbEngine, RemoteConfig, SqlLayout, SqlPaneGroup, SqlSnippet, SqlTab,
     WorkspaceDefinition, WorkspaceSource, default_sql_snippets,
 };
-use crate::sql_files::{app_config_dir, atomic_write, sync_query_file};
+use crate::sql::files::{app_config_dir, atomic_write, sync_query_file};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs, path::PathBuf};
 use uuid::Uuid;
@@ -10,7 +10,10 @@ use uuid::Uuid;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppPreferences {
-    pub dark_mode: bool,
+    #[serde(default)]
+    pub theme: crate::appearance::ThemeChoice,
+    #[serde(skip)]
+    pub appearance: crate::appearance::Appearance,
     pub editor_font_size: f32,
     pub sidebar_width: f32,
     pub results_height: f32,
@@ -25,7 +28,8 @@ pub struct AppPreferences {
 impl Default for AppPreferences {
     fn default() -> Self {
         Self {
-            dark_mode: false,
+            theme: Default::default(),
+            appearance: Default::default(),
             editor_font_size: 14.0,
             sidebar_width: 272.0,
             results_height: 300.0,
@@ -55,20 +59,32 @@ pub fn load_preferences() -> AppPreferences {
     let Ok(bytes) = fs::read(path) else {
         return AppPreferences::default();
     };
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    let mut preferences: AppPreferences = serde_json::from_slice(&bytes).unwrap_or_default();
+    preferences.appearance = preferences.theme.appearance();
+    if !preferences.editor_font_size.is_finite() {
+        preferences.editor_font_size = 14.0;
+    }
+    preferences.editor_font_size = preferences.editor_font_size.clamp(8.0, 40.0);
+    preferences
 }
 
 pub fn save_preferences(prefs: &AppPreferences) {
     let _ = write_preferences(prefs);
 }
 
-fn write_preferences(prefs: &AppPreferences) -> Result<(), String> {
+pub(crate) fn write_preferences(prefs: &AppPreferences) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(prefs).map_err(|error| error.to_string())?;
     atomic_write(storage_file("preferences.json")?, &bytes)
 }
 
-pub(crate) fn migrate_workspace_snippets(prefs: &mut AppPreferences, persisted: &mut PersistedWorkspaces) {
-    let has_legacy_workspace_snippets = persisted.workspaces.iter().any(|workspace| !workspace.sql_snippets.is_empty());
+pub(crate) fn migrate_workspace_snippets(
+    prefs: &mut AppPreferences,
+    persisted: &mut PersistedWorkspaces,
+) {
+    let has_legacy_workspace_snippets = persisted
+        .workspaces
+        .iter()
+        .any(|workspace| !workspace.sql_snippets.is_empty());
     if !has_legacy_workspace_snippets && prefs.dbforge_snippets_seeded {
         return;
     }
@@ -77,7 +93,11 @@ pub(crate) fn migrate_workspace_snippets(prefs: &mut AppPreferences, persisted: 
             snippet.upgrade_dbforge_abbreviation();
         }
     }
-    for snippet in persisted.workspaces.iter().flat_map(|workspace| &workspace.sql_snippets) {
+    for snippet in persisted
+        .workspaces
+        .iter()
+        .flat_map(|workspace| &workspace.sql_snippets)
+    {
         let mut snippet = snippet.clone();
         snippet.upgrade_dbforge_abbreviation();
         merge_snippet(&mut prefs.global_snippets, &snippet);
@@ -93,13 +113,23 @@ pub(crate) fn migrate_workspace_snippets(prefs: &mut AppPreferences, persisted: 
         for workspace in &mut persisted.workspaces {
             workspace.sql_snippets.clear();
         }
-        save_workspaces(&persisted.workspaces, persisted.active_workspace_id.as_deref());
+        save_workspaces(
+            &persisted.workspaces,
+            persisted.active_workspace_id.as_deref(),
+        );
     }
 }
 
 fn upgrade_dbforge_snippets(prefs: &mut AppPreferences) {
-    for snippet in default_sql_snippets().into_iter().filter(|snippet| matches!(snippet.prefix.as_str(), "ssf" | "addcolumn")) {
-        if !prefs.global_snippets.iter().any(|existing| existing.prefix.eq_ignore_ascii_case(&snippet.prefix)) {
+    for snippet in default_sql_snippets()
+        .into_iter()
+        .filter(|snippet| matches!(snippet.prefix.as_str(), "ssf" | "addcolumn"))
+    {
+        if !prefs
+            .global_snippets
+            .iter()
+            .any(|existing| existing.prefix.eq_ignore_ascii_case(&snippet.prefix))
+        {
             merge_snippet(&mut prefs.global_snippets, &snippet);
         }
     }
@@ -109,7 +139,10 @@ fn upgrade_dbforge_snippets(prefs: &mut AppPreferences) {
 fn merge_snippet(shared: &mut Vec<SqlSnippet>, snippet: &SqlSnippet) {
     let mut prefix = snippet.prefix.clone();
     let mut suffix = 2;
-    while let Some(existing) = shared.iter().find(|existing| existing.prefix.eq_ignore_ascii_case(&prefix)) {
+    while let Some(existing) = shared
+        .iter()
+        .find(|existing| existing.prefix.eq_ignore_ascii_case(&prefix))
+    {
         if existing.body == snippet.body {
             return;
         }
@@ -193,7 +226,8 @@ impl WorkspaceWriter {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut last_result = Ok(());
-            let mut synced_files: HashMap<String, String> = fs::read(&path).ok()
+            let mut synced_files: HashMap<String, String> = fs::read(&path)
+                .ok()
                 .and_then(|bytes| serde_json::from_slice::<PersistedWorkspaces>(&bytes).ok())
                 .into_iter()
                 .flat_map(|snapshot| snapshot.workspaces)
@@ -211,12 +245,19 @@ impl WorkspaceWriter {
                                 if !std::path::Path::new(file).is_absolute() {
                                     continue;
                                 }
-                                let previous = synced_files.get(file).map(String::as_str).unwrap_or("");
+                                let previous =
+                                    synced_files.get(file).map(String::as_str).unwrap_or("");
                                 if previous == tab.sql {
                                     continue;
                                 }
-                                match sync_query_file(std::path::Path::new(file), previous, &tab.sql) {
-                                    Ok(()) => { synced_files.insert(file.clone(), tab.sql.clone()); }
+                                match sync_query_file(
+                                    std::path::Path::new(file),
+                                    previous,
+                                    &tab.sql,
+                                ) {
+                                    Ok(()) => {
+                                        synced_files.insert(file.clone(), tab.sql.clone());
+                                    }
                                     Err(error) => eprintln!("Could not save {file}: {error}"),
                                 }
                             }
@@ -354,13 +395,20 @@ mod tests {
     #[test]
     fn dbforge_snippets_respect_existing_custom_abbreviations() {
         let mut prefs = AppPreferences::default();
-        prefs.global_snippets.retain(|snippet| snippet.prefix == "ssf");
+        prefs
+            .global_snippets
+            .retain(|snippet| snippet.prefix == "ssf");
         prefs.global_snippets[0].body = "SELECT 1;".into();
         prefs.dbforge_snippets_seeded = false;
         upgrade_dbforge_snippets(&mut prefs);
 
         assert_eq!(prefs.global_snippets[0].body, "SELECT 1;");
-        assert!(prefs.global_snippets.iter().any(|snippet| snippet.prefix == "addcolumn"));
+        assert!(
+            prefs
+                .global_snippets
+                .iter()
+                .any(|snippet| snippet.prefix == "addcolumn")
+        );
         assert!(prefs.dbforge_snippets_seeded);
     }
 
@@ -389,6 +437,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parsed.results_height, 300.0);
+        assert_eq!(parsed.appearance, crate::appearance::Appearance::default());
+        let saved = serde_json::to_value(&parsed).unwrap();
+        assert!(saved.get("darkMode").is_none());
+        assert!(saved.get("appearance").is_none());
+    }
+
+    #[test]
+    fn only_editor_size_survives_preferences_round_trip() {
+        let preferences = AppPreferences {
+            appearance: crate::appearance::Appearance {
+                code_font: "Menlo".into(),
+                ..crate::appearance::ThemeChoice::Dracula.appearance()
+            },
+            editor_font_size: 17.0,
+            ..AppPreferences::default()
+        };
+        let restored: AppPreferences =
+            serde_json::from_slice(&serde_json::to_vec(&preferences).unwrap()).unwrap();
+        assert_eq!(restored.appearance, Default::default());
+        assert_eq!(restored.editor_font_size, 17.0);
     }
 
     #[test]

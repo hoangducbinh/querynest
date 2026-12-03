@@ -45,6 +45,7 @@ impl InputState {
         direction: Option<MoveDirection>,
         cx: &mut Context<Self>,
     ) {
+        self.clear_secondary_selections();
         let offset = offset.clamp(0, self.text.len());
         self.selected_range = (offset..offset).into();
         self.scroll_to(offset, direction, cx);
@@ -117,6 +118,7 @@ impl InputState {
     }
 
     pub(super) fn left(&mut self, _: &MoveLeft, _: &mut Window, cx: &mut Context<Self>) {
+        if self.move_multiple_horizontal(false, cx) { return; }
         self.pause_blink_cursor(cx);
         if self.selected_range.is_empty() {
             self.move_to(self.previous_boundary(self.cursor()), None, cx);
@@ -126,6 +128,7 @@ impl InputState {
     }
 
     pub(super) fn right(&mut self, _: &MoveRight, _: &mut Window, cx: &mut Context<Self>) {
+        if self.move_multiple_horizontal(true, cx) { return; }
         self.pause_blink_cursor(cx);
         if self.selected_range.is_empty() {
             self.move_to(self.next_boundary(self.selected_range.end), None, cx);

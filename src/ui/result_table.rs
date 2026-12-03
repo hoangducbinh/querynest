@@ -1,7 +1,7 @@
 //! A separate table entity keeps scrolling independent from the SQL editor.
 //! gpui-component virtualizes both rows and columns, including sticky headers.
 use super::result_selection::{Cell, CellSelection, SelectionKind, copy_region};
-use crate::{models::SqlExecutionResult, sql_utils::format_cell_display};
+use crate::{models::SqlExecutionResult, sql::utils::format_cell_display};
 use gpui::{
     App, Context, Focusable, InteractiveElement, IntoElement, MouseButton, ParentElement,
     SharedString, Styled, Window, div, prelude::FluentBuilder, px,
@@ -97,7 +97,7 @@ impl ResultTable {
                 };
                 max_chars = max_chars.max(len);
             }
-            let width = (max_chars.clamp(8, 34) as f32 * 7.5 + 28.0).clamp(130.0, 260.0);
+            let width = (max_chars.clamp(8, 34) as f32 * 7.5 + 28.0).clamp(88.0, 260.0);
             Column::new(format!("column-{index}"), name.clone())
                 .width(px(width))
                 .p_0()
@@ -223,6 +223,14 @@ fn cell_preview(value: &serde_json::Value) -> String {
 }
 
 impl TableDelegate for ResultTable {
+    fn render_last_empty_col(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        div()
+    }
+
     fn columns_count(&self, _: &App) -> usize {
         self.columns.len()
     }
@@ -280,7 +288,7 @@ impl TableDelegate for ResultTable {
             .child(
                 div()
                     .truncate()
-                    .text_size(px(11.5))
+                    .text_size(px(12.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(cx.theme().foreground)
                     .child(self.columns[index].name.clone()),
@@ -305,10 +313,11 @@ impl TableDelegate for ResultTable {
         let focused = column > 0
             && self.selection.is_some_and(|s| {
                 s.kind == SelectionKind::Cells
-                    && s.focus == Cell {
-                        row,
-                        column: data_column,
-                    }
+                    && s.focus
+                        == Cell {
+                            row,
+                            column: data_column,
+                        }
             });
         let element = div()
             .relative()
@@ -326,7 +335,7 @@ impl TableDelegate for ResultTable {
                     .text_size(px(11.0))
             })
             .when(column > 0, |el| {
-                el.text_size(px(12.0))
+                el.text_size(px(13.0))
                     .border_r_1()
                     .border_color(cx.theme().table_row_border)
                     .when(selected, |el| el.bg(cx.theme().primary.opacity(0.16)))
@@ -377,7 +386,9 @@ impl TableDelegate for ResultTable {
             .on_mouse_move(
                 cx.listener(move |table, event: &gpui::MouseMoveEvent, _, cx| {
                     if event.pressed_button == Some(MouseButton::Left)
-                        && table.delegate_mut().extend_drag(Some(row), column.checked_sub(1))
+                        && table
+                            .delegate_mut()
+                            .extend_drag(Some(row), column.checked_sub(1))
                     {
                         cx.notify();
                     }
@@ -416,15 +427,12 @@ impl TableDelegate for ResultTable {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }))
         .item(PopupMenuItem::separator())
-        .item(
-            PopupMenuItem::new("Select All").on_click(move |_, _, cx| {
-                all.update(cx, |table, cx| {
-                    table.delegate_mut().selection =
-                        Some(CellSelection::new(0, 0, SelectionKind::All));
-                    cx.notify();
-                })
-            }),
-        )
+        .item(PopupMenuItem::new("Select All").on_click(move |_, _, cx| {
+            all.update(cx, |table, cx| {
+                table.delegate_mut().selection = Some(CellSelection::new(0, 0, SelectionKind::All));
+                cx.notify();
+            })
+        }))
     }
 }
 
@@ -598,12 +606,12 @@ fn grid_interaction_mask(
                     return;
                 }
                 let delta = event.delta.pixel_delta(window.line_height());
-                let (horizontal, vertical) = if event.modifiers.shift && delta.x.abs() < delta.y.abs()
-                {
-                    (delta.y, px(0.0))
-                } else {
-                    (delta.x, delta.y)
-                };
+                let (horizontal, vertical) =
+                    if event.modifiers.shift && delta.x.abs() < delta.y.abs() {
+                        (delta.y, px(0.0))
+                    } else {
+                        (delta.x, delta.y)
+                    };
                 if horizontal == px(0.0) && vertical == px(0.0) {
                     return;
                 }
@@ -774,6 +782,9 @@ impl gpui::Render for ResultGridView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use gpui_component::{Sizable, table::Table};
 
+        let table = self.table.read(cx);
+        let grid_width = table.content_width();
+        let grid_height = px(RESULT_ROW_HEIGHT * (1.0 + table.delegate().dimensions().0 as f32));
         let (v_metrics, h_metrics, measured, v_handle, h_handle) = {
             let table = self.table.read(cx);
             let (rows_count, _) = table.delegate().dimensions();
@@ -804,14 +815,7 @@ impl gpui::Render for ResultGridView {
                     .min(track_h - 1.0);
                 let travel = track_h - thumb_h;
                 let thumb_top = ((scroll_y / max_y) * travel).clamp(0.0, travel);
-                (
-                    v_base.clone(),
-                    thumb_top,
-                    thumb_h,
-                    travel,
-                    max_y,
-                    scroll_y,
-                )
+                (v_base.clone(), thumb_top, thumb_h, travel, max_y, scroll_y)
             });
 
             let h_info = has_h.then(|| {
@@ -831,7 +835,11 @@ impl gpui::Render for ResultGridView {
                 )
             });
 
-            let measured = (v_bounds.size.height, h_bounds.size.width, h_handle.max_offset().width);
+            let measured = (
+                v_bounds.size.height,
+                h_bounds.size.width,
+                h_handle.max_offset().width,
+            );
             (v_info, h_info, measured, v_base, h_handle)
         };
 
@@ -871,14 +879,32 @@ impl gpui::Render for ResultGridView {
             .child(
                 div()
                     .size_full()
+                    .max_w(grid_width + px(RESULT_SCROLLBAR_GUTTER))
                     .pr(px(RESULT_SCROLLBAR_GUTTER))
                     .pb(px(RESULT_SCROLLBAR_GUTTER))
                     .child(
-                        Table::new(&self.table)
-                            .xsmall()
-                            .stripe(false)
-                            .bordered(false)
-                            .scrollbar_visible(false, false),
+                        div()
+                            .size_full()
+                            .relative()
+                            .overflow_hidden()
+                            .child(
+                                Table::new(&self.table)
+                                    .xsmall()
+                                    .stripe(false)
+                                    .bordered(false)
+                                    .scrollbar_visible(false, false),
+                            )
+                            // Paint the compact grid edge inside its bounds, independent of the resize handle.
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left(grid_width - px(1.0))
+                                    .w(px(1.0))
+                                    .h(grid_height)
+                                    .max_h_full()
+                                    .bg(cx.theme().border),
+                            ),
                     ),
             )
             .child(
@@ -923,8 +949,9 @@ impl gpui::Render for ResultGridView {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                                    let click_y = f32::from(event.position.y - v_base.bounds().origin.y)
-                                        - SCROLLBAR_INSET;
+                                    let click_y =
+                                        f32::from(event.position.y - v_base.bounds().origin.y)
+                                            - SCROLLBAR_INSET;
                                     let next_scroll_y =
                                         if click_y >= thumb_top && click_y <= thumb_top + thumb_h {
                                             scroll_y
@@ -966,8 +993,7 @@ impl gpui::Render for ResultGridView {
             )
             .when_some(
                 h_metrics,
-                |el,
-                 (h_handle, thumb_left, thumb_w, travel, max_x, scroll_x)| {
+                |el, (h_handle, thumb_left, thumb_w, travel, max_x, scroll_x)| {
                     el.child(
                         div()
                             .id("result-h-scrollbar")
@@ -982,8 +1008,9 @@ impl gpui::Render for ResultGridView {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                                    let click_x = f32::from(event.position.x - h_handle.bounds().origin.x)
-                                        - SCROLLBAR_INSET;
+                                    let click_x =
+                                        f32::from(event.position.x - h_handle.bounds().origin.x)
+                                            - SCROLLBAR_INSET;
                                     let next_scroll_x = if click_x >= thumb_left
                                         && click_x <= thumb_left + thumb_w
                                     {

@@ -75,6 +75,15 @@ where
         self.grouping = true;
     }
 
+    pub(crate) fn clear_redo(&mut self) {
+        self.redos.clear();
+    }
+
+    pub(crate) fn start_new_group(&mut self) {
+        self.version += 1;
+        self.grouping = true;
+    }
+
     /// End grouping changes, this will allow the version to be incremented again.
     pub fn end_grouping(&mut self) {
         self.grouping = false;
@@ -211,6 +220,24 @@ mod tests {
     }
 
     #[test]
+    fn atomic_edit_groups_restore_all_changes_and_new_edits_invalidate_redo() {
+        let mut history: History<TabIndex> = History::new();
+        history.start_new_group();
+        history.push(1.into());
+        history.push(2.into());
+        history.end_grouping();
+        assert_eq!(history.undo().unwrap().len(), 2);
+        assert_eq!(history.redo().unwrap().len(), 2);
+        assert_eq!(history.undo().unwrap().len(), 2);
+        history.clear_redo();
+        history.start_new_group();
+        history.push(3.into());
+        history.end_grouping();
+        assert!(history.redo().is_none());
+        assert_eq!(history.undo().unwrap()[0].tab_index, 3);
+    }
+
+    #[test]
     fn test_history() {
         let mut history: History<TabIndex> = History::new().max_undos(100);
         history.push(0.into());
@@ -250,7 +277,7 @@ mod tests {
         let changes = history.undo().unwrap();
         assert_eq!(changes[0].tab_index, 0);
 
-        assert_eq!(history.undo().is_none(), true);
+        assert!(history.undo().is_none());
     }
 
     #[test]

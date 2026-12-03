@@ -33,6 +33,15 @@ cargo build --release
   sorted by schema and name. Right-click a table for SQL/DDL actions.
 - Click a table to open a dialect-specific SELECT query limited to 1,000 rows.
   Opening the query does not execute it; review it and press F5.
+- Hold Cmd/Ctrl and click in the code editor to add multiple cursors (Option/Alt
+  + click also works). Type, paste, Backspace, or Delete to edit all cursor positions
+  together; for example, add `;` to the end of several SELECT lines in one keystroke.
+  Click a cursor again with the modifier to remove it. Esc or a normal click returns
+  to a single cursor. Hold the modifier and drag vertically to place a cursor at
+  the same column on every crossed line; shorter lines clamp to their end. Drag
+  upwards or back over lines to shrink the cursor set before releasing the mouse.
+  Left/right arrows move all cursors; Undo/Redo restores the
+  complete edit and cursor positions together.
 - Edit SQL in tabs. Cmd/Ctrl+Enter and F5 execute selected SQL; with no
   selection they execute the whole active tab. A whitespace-only selection executes
   nothing. Selection uses the editor’s UTF-16 API, preserving Unicode text.
@@ -60,8 +69,8 @@ cargo build --release
 - Drag the vertical divider between split panes to resize them, or double-click
   it to restore equal widths. A pane closes when its last tab is closed or moved.
 - Use the Stop icon in Results to cancel a running query.
-- Use the bottom task bar icons for connection settings, split editor, results,
-  SQL Folder, snippets, and appearance.
+- Use the Settings menu in the bottom bar for Object Explorer, Results, SQL Folder,
+  connection details, split editor, Excel import, input settings, and themes.
 - Cmd/Ctrl+O toggles the SQL Folder sidebar on the right. Choose a folder and search its SQL files by name.
   Expand or collapse folders in the tree. New queries create `QueryN.sql` in the
   selected folder. Drag SQL files onto any visible folder, including the root. Right-click a file or folder to
@@ -72,7 +81,7 @@ cargo build --release
 - Cmd/Ctrl+F finds text in the active SQL tab, Cmd/Ctrl+H opens Find and Replace,
   and Cmd/Ctrl+G goes to a line number.
 - Cmd/Ctrl+N creates a SQL tab in the active pane. Open Keyboard shortcuts from
-  the keyboard icon to customize it and search commands in the dialog. Double-click a command to record a new
+  Settings → Input settings to customize it and search commands in the dialog. Double-click a command to record a new
   binding, or right-click it to remove or reset the binding. Cmd/Ctrl+J toggles
   Results for the active SQL tab. Each tab
   remembers its own Results visibility and height. Changes save automatically.
@@ -82,7 +91,7 @@ cargo build --release
 
 ## Import Excel to SQL
 
-Click the spreadsheet icon in the bottom task bar to import `.xlsx`, `.xls`,
+Choose **Settings → Import Excel** in the bottom bar to import `.xlsx`, `.xls`,
 `.xlsb`, or `.xlsm` into the current SQL workspace. Select a worksheet, then choose
 an existing table from the loaded catalog or enter its schema and table name.
 The first data row supplies column headers. Match source columns to destination
@@ -104,6 +113,10 @@ numbers, and Excel dates are supported. Formula cells use cached values from the
 saved workbook; recalculate and save in Excel first. Cell errors and elapsed
 durations must be corrected or converted to text before import. Current limits
 are 50 MB per workbook, 1,000,000 cells per sheet, and 20 MB of generated SQL.
+
+## Appearance
+
+Open the settings gear at the right of the bottom bar and choose Theme. VS Code Dark+ is the default.
 
 ## Responsiveness
 
@@ -135,13 +148,30 @@ does not undo committed writes or automatically roll back an explicit transactio
 
 ## Source layout
 
-- `src/ui`: native SQL workspace, explorer, dialogs, and retained Data UI.
-- `src/postgres.rs`, `mssql.rs`: native database drivers.
-- `src/storage.rs`, `models.rs`: native persistence and workspace models.
-- `src/sql_utils.rs`: SQL splitting, templates, formatting, and exports.
+- `src/lib.rs`, `src/main.rs`: desktop bootstrap and executable entry point.
+- `src/database/`: PostgreSQL and SQL Server drivers, sessions, and catalog access.
+- `src/sql/`: statement utilities (`utils.rs`), local query files (`files.rs`), and
+  Excel-to-SQL generation (`excel_import.rs`). These services do not render UI.
+- `src/models.rs`: shared connection, catalog, tab, and workspace models.
+- `src/storage.rs`: local preferences, connections, and workspace persistence.
+- `src/appearance.rs`, `src/assets.rs`: appearance presets and embedded icons.
+- `src/ui/mod.rs`: application state, initialization, and editor subscriptions.
+- `src/ui/connections.rs`, `tabs.rs`, `queries.rs`: connection lifecycle, tab/pane
+  operations, and query execution/cancellation.
+- `src/ui/files.rs`, `navigation.rs`, `snippets.rs`: folder operations, editor
+  navigation, and snippet editing.
+- `src/ui/view.rs`: root layout and window events; `runtime.rs`: shared Tokio runtime.
+- Other `src/ui/` modules render panels/dialogs or implement editor completion,
+  diagnostics, shortcuts, and result grids. `tests.rs` holds workspace regressions;
+  pure services keep their unit tests beside their implementation.
+
 - `vendor/`: patched dependencies required by the native runtime.
 - `.cargo/config.toml`: development command alias.
 - `scripts/`: native database fixtures and SQL stress queries.
+
+UI changes belong in panel/render modules; state transitions belong in the
+corresponding action module. Keep database and SQL services independent of GPUI.
+The public `app_lib::mssql` path remains available for compatibility.
 
 Native fixture instructions are in [scripts/sqlserver/README.md](scripts/sqlserver/README.md)
 and `scripts/postgres-qa.sh`. Live database tests require disposable test servers.

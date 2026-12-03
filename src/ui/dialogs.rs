@@ -1,14 +1,14 @@
 use crate::models::{CONNECTION_COLORS, DbEngine};
+use crate::ui::theme::{MODAL_SCRIM, WorkspacePalette, modal_surface, parse_hex_color};
 use crate::ui::{ConfirmAction, ConnectionDialogTarget, GoToLineDialog, MaxLearningApp};
-use crate::ui::theme::{CONTROL_RADIUS, MODAL_SCRIM, WorkspacePalette, modal_surface, parse_hex_color};
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, Window, div, prelude::FluentBuilder, px, rgba,
+    Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, rgba,
 };
 use gpui_component::{
     Disableable, Icon, Sizable,
-    checkbox::Checkbox,
     button::{Button, ButtonCustomVariant, ButtonVariants},
+    checkbox::Checkbox,
     input::Input,
     menu::{DropdownMenu, PopupMenuItem},
 };
@@ -66,15 +66,7 @@ impl MaxLearningApp {
                             .flex()
                             .flex_col()
                             .gap(px(6.0))
-                            .child(
-                                Input::new(input)
-                                    .small()
-                                    .h(px(32.0))
-                                    .px(px(10.0))
-                                    .py_0()
-                                    .rounded(CONTROL_RADIUS)
-                                    .shadow_none(),
-                            )
+                            .child(super::theme::text_field(input))
                             .child(
                                 div()
                                     .text_size(px(11.5))
@@ -105,7 +97,11 @@ impl MaxLearningApp {
                                     .small()
                                     .h(px(30.0))
                                     .px(px(14.0))
-                                    .label(if title == "New folder" { "Create" } else { "Save" })
+                                    .label(if title == "New folder" {
+                                        "Create"
+                                    } else {
+                                        "Save"
+                                    })
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         if folder_entry {
                                             this.save_sql_folder_entry_name(window, cx);
@@ -169,15 +165,7 @@ impl MaxLearningApp {
                             .flex()
                             .flex_col()
                             .gap(px(6.0))
-                            .child(
-                                Input::new(&dialog.input)
-                                    .small()
-                                    .h(px(32.0))
-                                    .px(px(10.0))
-                                    .py_0()
-                                    .rounded(CONTROL_RADIUS)
-                                    .shadow_none(),
-                            )
+                            .child(super::theme::text_field(&dialog.input))
                             .child(
                                 div()
                                     .text_size(px(11.5))
@@ -186,7 +174,9 @@ impl MaxLearningApp {
                                     } else {
                                         palette.muted
                                     })
-                                    .child(format!("Enter a line number between 1 and {line_count}.")),
+                                    .child(format!(
+                                        "Enter a line number between 1 and {line_count}."
+                                    )),
                             ),
                     )
                     .child(
@@ -242,7 +232,7 @@ impl MaxLearningApp {
         };
         let control_height = px(32.0);
         let font_size = px(13.0);
-        let control_radius = CONTROL_RADIUS;
+
         let divider = palette.subtle_line;
         let button_style = ButtonCustomVariant::new(cx)
             .color(palette.surface.into())
@@ -273,14 +263,8 @@ impl MaxLearningApp {
                 .child(div().flex_1().min_w_0().child(control))
         };
         let field = |input| {
-            Input::new(input)
-                .small()
-                .h(control_height)
-                .px(px(10.0))
-                .py_0()
+            super::theme::text_field(input)
                 .text_size(font_size)
-                .rounded(control_radius)
-                .shadow_none()
                 .disabled(pending)
                 .into_any_element()
         };
@@ -391,7 +375,7 @@ impl MaxLearningApp {
                     .w(px(520.0))
                     .max_w(gpui::relative(0.94))
                     .max_h(gpui::relative(0.92))
-                    .font_family(".SystemUIFont")
+                    .font_family(gpui_component::Theme::global(cx).font_family.clone())
                     .text_size(font_size)
                     .flex()
                     .flex_col()
@@ -511,7 +495,9 @@ impl MaxLearningApp {
                                                                     {
                                                                         app.set_workspace_color(
                                                                             &ws_id,
-                                                                            Some((*color).to_owned()),
+                                                                            Some(
+                                                                                (*color).to_owned(),
+                                                                            ),
                                                                             cx,
                                                                         );
                                                                     }
@@ -709,44 +695,65 @@ impl MaxLearningApp {
             .flex_1()
             .min_h_0()
             .flex()
-            .gap(px(8.0))
-            .p(px(12.0))
+            .gap(px(12.0))
+            .p(px(20.0))
             .child(
                 div()
-                    .w(px(200.0))
+                    .w(px(220.0))
                     .max_w(gpui::relative(0.32))
                     .flex_shrink_0()
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
                     .p(px(12.0))
-                    .bg(palette.sidebar)
-                    .rounded(px(12.0))
-                    .children([
-                        (TaskAction::Shortcuts, "Keyboard Shortcuts", "icons/keyboard.svg", !snippets),
-                        (TaskAction::Snippets, "SQL Snippets", "icons/braces.svg", snippets),
-                    ].into_iter().map(|(action, label, icon, active)| {
-                        div()
-                            .id(action.id())
-                            .px(px(8.0))
-                            .py(px(7.0))
-                            .rounded(px(7.0))
-                            .text_sm()
-                            .truncate()
-                            .cursor_pointer()
-                            .when(active, |row| row.bg(palette.accent_soft).text_color(palette.input_focus))
-                            .when(!active, |row| row.text_color(palette.secondary).hover(|row| row.bg(palette.hover)))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(Icon::empty().path(icon).size(px(14.0)).flex_shrink_0())
-                            .child(div().min_w_0().truncate().child(label))
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                if !active {
-                                    app.run_task_action(action, window, cx);
-                                }
-                            }))
-                    })),
+                    .bg(palette.header)
+                    .rounded(px(6.0))
+                    .children(
+                        [
+                            (
+                                TaskAction::Shortcuts,
+                                "Keyboard Shortcuts",
+                                "icons/keyboard.svg",
+                                !snippets,
+                            ),
+                            (
+                                TaskAction::Snippets,
+                                "SQL Snippets",
+                                "icons/braces.svg",
+                                snippets,
+                            ),
+                        ]
+                        .into_iter()
+                        .map(|(action, label, icon, active)| {
+                            div()
+                                .id(action.id())
+                                .px(px(8.0))
+                                .py(px(7.0))
+                                .rounded(px(4.0))
+                                .text_sm()
+                                .truncate()
+                                .cursor_pointer()
+                                .when(active, |row| {
+                                    row.bg(palette.header)
+                                        .text_color(palette.text)
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                })
+                                .when(!active, |row| {
+                                    row.text_color(palette.secondary)
+                                        .hover(|row| row.bg(palette.hover))
+                                })
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(Icon::empty().path(icon).size(px(14.0)).flex_shrink_0())
+                                .child(div().min_w_0().truncate().child(label))
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    if !active {
+                                        app.run_task_action(action, window, cx);
+                                    }
+                                }))
+                        }),
+                    ),
             )
             .child(
                 div()
@@ -755,26 +762,34 @@ impl MaxLearningApp {
                     .min_h_0()
                     .flex()
                     .flex_col()
+                    .rounded(px(6.0))
+                    .overflow_hidden()
                     .child(
-                        div().px(px(18.0)).pt(px(16.0)).pb(px(8.0))
-                            .text_size(px(20.0))
+                        div()
+                            .px(px(16.0))
+                            .py(px(14.0))
+                            .text_size(px(14.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(palette.text)
-                            .child(if snippets { "SQL Snippets" } else { "Keyboard Shortcuts" }),
+                            .child(if snippets {
+                                "SQL Snippets"
+                            } else {
+                                "Keyboard Shortcuts"
+                            }),
                     )
-                    .when(snippets, |page| page.child(self.render_snippet_settings_content(palette, cx)))
+                    .when(snippets, |page| {
+                        page.child(self.render_snippet_settings_content(palette, cx))
+                    })
                     .when_some(self.shortcut_dialog.as_ref(), |page, dialog| {
                         page.child(self.render_shortcut_content(dialog, palette, cx))
                     }),
             );
 
-        let card = modal_surface(palette)
-            .rounded(px(18.0))
-            .w(px(920.0))
-            .h(px(580.0))
-            .max_w(gpui::relative(0.94))
-            .max_h(gpui::relative(0.92))
-            .font_family(".SystemUIFont")
+        let card = div()
+            .absolute().top(px(super::chrome::TOOLBAR_HEIGHT))
+            .bottom(px(super::chrome::TASK_BAR_HEIGHT)).left_0().right_0()
+            .bg(palette.surface)
+            .font_family(gpui_component::Theme::global(cx).font_family.clone())
             .text_size(px(12.5))
             .overflow_hidden()
             .flex()
@@ -783,9 +798,7 @@ impl MaxLearningApp {
                 div()
                     .h(px(54.0))
                     .flex_shrink_0()
-                    .px(px(22.0))
-                    .border_b_1()
-                    .border_color(palette.subtle_line)
+                    .px(px(20.0))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -794,7 +807,7 @@ impl MaxLearningApp {
                             .text_size(px(16.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(palette.text)
-                            .child("Input Settings"),
+                            .child("Settings"),
                     )
                     .child(
                         Button::new("close-input-settings")
@@ -811,17 +824,17 @@ impl MaxLearningApp {
                             })),
                     ),
             )
-            .child(content);
+            .child(content)
+            .child(div().px(px(20.0)).py(px(10.0))
+                .bg(palette.header).text_size(px(11.0)).text_color(palette.muted)
+                .child(if snippets { "Snippets are shared across SQL tabs. Save to apply changes." }
+                    else { "Click a command to record a shortcut. Right-click for more options. Esc cancels recording." }));
 
         div()
             .id("input-settings-backdrop")
             .absolute()
             .inset_0()
             .occlude()
-            .bg(rgba(MODAL_SCRIM))
-            .flex()
-            .items_center()
-            .justify_center()
             .child(card)
     }
 
@@ -832,28 +845,36 @@ impl MaxLearningApp {
     ) -> impl IntoElement {
         let dialog = &self.snippet_dialog;
         let query = dialog.filter.read(cx).value().trim().to_lowercase();
-        let snippets: Vec<_> = self.preferences.global_snippets.iter().filter(|snippet| {
-            snippet.prefix.to_lowercase().contains(&query)
-                || snippet.label.to_lowercase().contains(&query)
-                || snippet.description.to_lowercase().contains(&query)
-        }).collect();
+        let snippets: Vec<_> = self
+            .preferences
+            .global_snippets
+            .iter()
+            .filter(|snippet| {
+                snippet.prefix.to_lowercase().contains(&query)
+                    || snippet.label.to_lowercase().contains(&query)
+                    || snippet.description.to_lowercase().contains(&query)
+            })
+            .collect();
         let is_editing = dialog.selected_id.is_some();
 
         div()
             .flex_1()
             .min_h_0()
             .flex()
+            .p(px(14.0))
+            .gap(px(12.0))
             .child(
                 div()
-                    .w(gpui::relative(0.29))
-                    .bg(palette.sidebar)
-                    .rounded(px(10.0))
+                    .w(px(260.0))
+                    .max_w(gpui::relative(0.32))
+                    .bg(palette.header)
+                    .rounded(px(6.0))
                     .flex_shrink_0()
                     .p(px(8.0))
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .child(Input::new(&dialog.filter).small().shadow_none())
+                    .child(super::theme::text_field(&dialog.filter).shadow_none())
                     .child(
                         Button::new("new-snippet")
                             .ghost()
@@ -861,9 +882,9 @@ impl MaxLearningApp {
                             .w_full()
                             .h(px(28.0))
                             .label("+ New snippet")
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.add_new_snippet(window, cx)
-                            })),
+                            .on_click(
+                                cx.listener(|app, _, window, cx| app.add_new_snippet(window, cx)),
+                            ),
                     )
                     .child(
                         div()
@@ -881,25 +902,30 @@ impl MaxLearningApp {
                                         .py(px(8.0))
                                         .text_size(px(11.5))
                                         .text_color(palette.muted)
-                                        .child(if query.is_empty() { "No snippets" } else { "No matching snippets" }),
+                                        .child(if query.is_empty() {
+                                            "No snippets"
+                                        } else {
+                                            "No matching snippets"
+                                        }),
                                 )
                             })
                             .children(snippets.iter().map(|snippet| {
                                 let id = snippet.id.clone();
-                                let selected =
-                                    dialog.selected_id.as_ref() == Some(&id);
+                                let selected = dialog.selected_id.as_ref() == Some(&id);
                                 div()
                                     .id(SharedString::from(id.clone()))
                                     .px(px(8.0))
                                     .py(px(5.0))
                                     .rounded(px(4.0))
                                     .cursor_pointer()
-                                    .font_family("Menlo")
+                                    .font_family(
+                                        gpui_component::Theme::global(cx).mono_font_family.clone(),
+                                    )
                                     .text_size(px(12.0))
                                     .truncate()
                                     .when(selected, |row| {
-                                        row.bg(palette.accent_soft)
-                                            .text_color(palette.input_focus)
+                                        row.bg(palette.header)
+                                            .text_color(palette.text)
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                     })
                                     .when(!selected, |row| {
@@ -907,17 +933,26 @@ impl MaxLearningApp {
                                             .hover(|row| row.bg(palette.hover))
                                     })
                                     .child(snippet.prefix.clone())
-                                    .when(!snippet.label.eq_ignore_ascii_case(&snippet.prefix), |row| {
-                                        row.child(div().font_family(".SystemUIFont").text_xs()
-                                            .truncate().text_color(palette.secondary).child(snippet.label.clone()))
-                                    })
-                                    .on_click(cx.listener(
-                                        move |app, _, window, cx| {
-                                            app.select_snippet_item(
-                                                &id, window, cx,
+                                    .when(
+                                        !snippet.label.eq_ignore_ascii_case(&snippet.prefix),
+                                        |row| {
+                                            row.child(
+                                                div()
+                                                    .font_family(
+                                                        gpui_component::Theme::global(cx)
+                                                            .font_family
+                                                            .clone(),
+                                                    )
+                                                    .text_xs()
+                                                    .truncate()
+                                                    .text_color(palette.secondary)
+                                                    .child(snippet.label.clone()),
                                             )
                                         },
-                                    ))
+                                    )
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.select_snippet_item(&id, window, cx)
+                                    }))
                             })),
                     ),
             )
@@ -926,19 +961,28 @@ impl MaxLearningApp {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .p(px(16.0))
+                    .p(px(14.0))
+                    .rounded(px(6.0))
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
                     .child(
-                        div().flex().items_center().justify_between().gap(px(8.0))
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
                             .child(div().text_color(palette.text).child("Abbreviation"))
-                            .child(div().text_xs().text_color(palette.muted).child("Type it, then press Space")),
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(palette.muted)
+                                    .child("Type it, then press Space"),
+                            ),
                     )
                     .child(
-                        Input::new(&dialog.prefix_input)
-                            .small()
-                            .font_family("Menlo")
+                        super::theme::text_field(&dialog.prefix_input)
+                            .font_family(gpui_component::Theme::global(cx).mono_font_family.clone())
                             .shadow_none(),
                     )
                     .child(div().text_color(palette.muted).child("SQL"))
@@ -947,9 +991,14 @@ impl MaxLearningApp {
                             .flex_1()
                             .min_h_0()
                             .overflow_hidden()
+                            .border_1()
+                            .border_color(palette.line)
+                            .rounded(px(6.0))
                             .child(
                                 Input::new(&dialog.body_input)
                                     .h_full()
+                                    .bordered(false)
+                                    .rounded_none()
                                     .shadow_none(),
                             ),
                     )
@@ -975,26 +1024,21 @@ impl MaxLearningApp {
                                         .h(px(28.0))
                                         .px(px(10.0))
                                         .label("Delete")
-                                        .on_click(cx.listener(
-                                            |app, _, window, cx| {
-                                                app.delete_selected_snippet(
-                                                    window, cx,
-                                                )
-                                            },
-                                        )),
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.delete_selected_snippet(window, cx)
+                                        })),
                                 )
                             })
                             .child(div().flex_1())
                             .child(
                                 Button::new("save-snippet")
-                                    .primary()
                                     .small()
                                     .h(px(28.0))
                                     .px(px(14.0))
                                     .label("Save")
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.save_selected_snippet(cx)
-                                    })),
+                                    .on_click(
+                                        cx.listener(|app, _, _, cx| app.save_selected_snippet(cx)),
+                                    ),
                             ),
                     ),
             )
@@ -1006,7 +1050,33 @@ impl MaxLearningApp {
         palette: WorkspacePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let (title, message, label) = confirm.describe();
+        let ConfirmAction::DeleteSqlFolderEntry {
+            relative,
+            directory,
+        } = confirm;
+        let (title, message, label, icon) = if *directory {
+            (
+                "Delete folder?",
+                "This permanently deletes the folder and everything inside it.",
+                "Delete folder",
+                "icons/folder.svg",
+            )
+        } else {
+            (
+                "Delete file?",
+                "This permanently deletes the file from disk.",
+                "Delete file",
+                "icons/file-code.svg",
+            )
+        };
+        let name = relative
+            .file_name()
+            .unwrap_or(relative.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        let parent = relative
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty());
         let action_clone = confirm.clone();
 
         div()
@@ -1036,14 +1106,12 @@ impl MaxLearningApp {
                                     .size(px(32.0))
                                     .rounded(px(8.0))
                                     .bg(palette.error_bg)
-                                    .border_1()
-                                    .border_color(palette.error_line)
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .child(
                                         Icon::empty()
-                                            .path("icons/triangle-alert.svg")
+                                            .path("icons/trash-2.svg")
                                             .size(px(15.0))
                                             .text_color(palette.danger),
                                     ),
@@ -1062,6 +1130,45 @@ impl MaxLearningApp {
                             .text_size(px(13.0))
                             .text_color(palette.secondary)
                             .child(SharedString::from(message)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .px(px(12.0))
+                            .py(px(10.0))
+                            .rounded(px(7.0))
+                            .bg(palette.header)
+                            .child(
+                                Icon::empty()
+                                    .path(icon)
+                                    .size(px(16.0))
+                                    .text_color(palette.secondary),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(palette.text)
+                                            .child(name),
+                                    )
+                                    .when_some(parent, |el, path| {
+                                        el.child(
+                                            div()
+                                                .text_size(px(12.0))
+                                                .text_color(palette.secondary)
+                                                .child(path.display().to_string()),
+                                        )
+                                    }),
+                            ),
                     )
                     .child(
                         div()

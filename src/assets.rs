@@ -40,6 +40,9 @@ impl AppAssets {
             }
             "play.svg" => r#"<polygon points="6 3 20 12 6 21 6 3"/>"#,
             "square.svg" => r#"<rect width="16" height="16" x="4" y="4" rx="2"/>"#,
+            "circle-stop.svg" => {
+                r#"<circle cx="12" cy="12" r="9.25" stroke-width="1.2"/><rect x="8.75" y="8.75" width="6.5" height="6.5" rx="1.1" stroke-width="1.2"/>"#
+            }
             "code-2.svg" => {
                 r#"<path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/>"#
             }

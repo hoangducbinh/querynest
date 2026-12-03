@@ -84,9 +84,16 @@ struct SqlFileDrag {
 
 impl gpui::Render for SqlFileDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().px(px(8.0)).py(px(4.0)).rounded(px(4.0))
-            .bg(self.palette.surface).border_1().border_color(self.palette.line)
-            .text_color(self.palette.text).text_size(px(12.0)).child(self.name.clone())
+        div()
+            .px(px(8.0))
+            .py(px(4.0))
+            .rounded(px(4.0))
+            .bg(self.palette.surface)
+            .border_1()
+            .border_color(self.palette.line)
+            .text_color(self.palette.text)
+            .text_size(px(12.0))
+            .child(self.name.clone())
     }
 }
 
@@ -134,7 +141,10 @@ impl SqlTabDropTarget {
                 value.downcast_ref::<SqlTabDrag>().is_some_and(|source| {
                     source.workspace_id == target.workspace_id
                         && if source.group_id == target.group_id {
-                            target.tab_id.as_deref().is_some_and(|id| id != source.tab_id)
+                            target
+                                .tab_id
+                                .as_deref()
+                                .is_some_and(|id| id != source.tab_id)
                         } else {
                             !source.running && !target.running
                         }
@@ -297,7 +307,8 @@ impl MaxLearningApp {
                             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                                 if event.click_count == 2 {
                                     this.resizing_sql_panes = None;
-                                    if let Some(layout) = this.active_workspace_mut()
+                                    if let Some(layout) = this
+                                        .active_workspace_mut()
                                         .filter(|ws| ws.id == workspace_id)
                                         .and_then(|ws| ws.sql_layout.as_mut())
                                         && layout.split_ratio.take().is_some()
@@ -428,22 +439,24 @@ impl MaxLearningApp {
             state.handle.clone()
         });
 
-        let sql_server_editor = active_tab
-            .and_then(|tab| self.sql_tab_connection(ws, tab))
-            .is_some_and(|connection| connection.source.kind == crate::models::DbEngine::Mssql);
         let editor_entity = active_tab
             .as_ref()
             .and_then(|t| self.sql_editors.get(&t.id))
             .cloned();
 
         let running = self.sql_running_groups.contains(&group.id);
-        let can_split_tab = !running && !ws.sql_layout.as_ref().is_some_and(|layout| {
-            layout.groups.iter().any(|pane| {
-                pane.id != group.id && self.sql_running_groups.contains(&pane.id)
-            })
-        });
+        let can_split_tab = !running
+            && !ws.sql_layout.as_ref().is_some_and(|layout| {
+                layout
+                    .groups
+                    .iter()
+                    .any(|pane| pane.id != group.id && self.sql_running_groups.contains(&pane.id))
+            });
         let running_query = running.then_some(group.id.as_str());
-        let has_split = ws.sql_layout.as_ref().is_some_and(|layout| layout.groups.len() > 1);
+        let has_split = ws
+            .sql_layout
+            .as_ref()
+            .is_some_and(|layout| layout.groups.len() > 1);
         let pane_drop_target = SqlTabDropTarget {
             workspace_id: ws.id.clone(),
             group_id: group_id.clone(),
@@ -451,11 +464,15 @@ impl MaxLearningApp {
             running,
         };
         let closable_tab_ids = std::rc::Rc::new(
-            pane_tabs.iter().map(|tab| (!tab.pinned && !tab.locked).then(|| tab.id.clone())).collect::<Vec<_>>(),
+            pane_tabs
+                .iter()
+                .map(|tab| (!tab.pinned && !tab.locked).then(|| tab.id.clone()))
+                .collect::<Vec<_>>(),
         );
         let result_key = active_tab.map(|t| t.id.as_str()).unwrap_or("");
         let resize_tab = result_key.to_owned();
-        let results_height = active_tab.and_then(|tab| tab.results.height)
+        let results_height = active_tab
+            .and_then(|tab| tab.results.height)
             .unwrap_or(self.preferences.results_height);
         let result = self.sql_results.get(result_key).map(|r| r.as_ref());
         let active_res_tab = self
@@ -471,9 +488,14 @@ impl MaxLearningApp {
             .min_h_0()
             .h_full()
             .bg(palette.surface)
-            .when(pane_idx > 0 && ws.sql_layout.as_ref().is_some_and(|layout| layout.groups.len() > 2), |el| {
-                el.border_l_1().border_color(palette.line)
-            })
+            .when(
+                pane_idx > 0
+                    && ws
+                        .sql_layout
+                        .as_ref()
+                        .is_some_and(|layout| layout.groups.len() > 2),
+                |el| el.border_l_1().border_color(palette.line),
+            )
             .flex()
             .flex_col()
             .overflow_hidden()
@@ -534,11 +556,12 @@ impl MaxLearningApp {
                                 let menu_app = cx.weak_entity();
                                 let pinned = tab.pinned;
                                 let locked = tab.locked;
-                                let can_close = ws.sql_tabs.len() > 1 && !pinned && !locked
+                                let can_close = ws.sql_tabs.len() > 1
+                                    && !pinned
+                                    && !locked
                                     && (pane_tabs.len() > 1 || !running);
-                                let left_tab = index
-                                    .checked_sub(1)
-                                    .map(|left| pane_tabs[left].id.clone());
+                                let left_tab =
+                                    index.checked_sub(1).map(|left| pane_tabs[left].id.clone());
                                 let right_tab = pane_tabs.get(index + 1).map(|tab| tab.id.clone());
                                 let drag = SqlTabDrag {
                                     workspace_id: ws.id.clone(),
@@ -584,16 +607,26 @@ impl MaxLearningApp {
                                             ..pane_drop_target.clone()
                                         }
                                         .attach(
-                                            element.on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone())),
+                                            element.on_drag(drag, |drag, _, _, cx| {
+                                                cx.new(|_| drag.clone())
+                                            }),
                                             palette,
                                             cx,
                                         )
                                     })
                                     .when(can_close, |tab| {
-                                        tab.on_mouse_up(gpui::MouseButton::Middle, cx.listener(move |app, _, window, cx| {
-                                            cx.stop_propagation();
-                                            app.close_sql_tab(&middle_group, &middle_tab, window, cx);
-                                        }))
+                                        tab.on_mouse_up(
+                                            gpui::MouseButton::Middle,
+                                            cx.listener(move |app, _, window, cx| {
+                                                cx.stop_propagation();
+                                                app.close_sql_tab(
+                                                    &middle_group,
+                                                    &middle_tab,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }),
+                                        )
                                     })
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.activate_sql_tab(&gid, &tid, cx);
@@ -653,15 +686,17 @@ impl MaxLearningApp {
                                                     style.opacity(1.0)
                                                 })
                                                 .hover(|style| style.bg(palette.hover))
-                                                .on_click(cx.listener(move |this, _, window, cx| {
-                                                    cx.stop_propagation();
-                                                    this.close_sql_tab(
-                                                        &close_group,
-                                                        &close_tab,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }))
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        cx.stop_propagation();
+                                                        this.close_sql_tab(
+                                                            &close_group,
+                                                            &close_tab,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    },
+                                                ))
                                                 .child(
                                                     Icon::empty()
                                                         .path("icons/close.svg")
@@ -700,7 +735,9 @@ impl MaxLearningApp {
                                                 .on_click(move |_, _, cx| {
                                                     if let Some(target) = &target {
                                                         let _ = app.update(cx, |this, cx| {
-                                                            this.move_sql_tab(&group, &tab, target, cx);
+                                                            this.move_sql_tab(
+                                                                &group, &tab, target, cx,
+                                                            );
                                                         });
                                                     }
                                                 })
@@ -711,27 +748,53 @@ impl MaxLearningApp {
                                             PopupMenuItem::new(label)
                                                 .disabled(candidates.is_empty())
                                                 .on_click(move |_, window, cx| {
-                                                    let (app, group, candidates) =
-                                                        (app.clone(), group.clone(), candidates.clone());
+                                                    let (app, group, candidates) = (
+                                                        app.clone(),
+                                                        group.clone(),
+                                                        candidates.clone(),
+                                                    );
                                                     window.defer(cx, move |window, cx| {
-                                                        let ids: Vec<_> = candidates.iter().map(String::as_str).collect();
+                                                        let ids: Vec<_> = candidates
+                                                            .iter()
+                                                            .map(String::as_str)
+                                                            .collect();
                                                         let _ = app.update(cx, |app, cx| {
-                                                            app.close_sql_tabs(&group, &ids, window, cx);
+                                                            app.close_sql_tabs(
+                                                                &group, &ids, window, cx,
+                                                            );
                                                         });
                                                     });
                                                 })
                                         };
-                                        let left: Vec<_> = close_candidates[..index].iter().flatten().cloned().collect();
-                                        let right: Vec<_> = close_candidates[index + 1..].iter().flatten().cloned().collect();
-                                        let others: Vec<_> = left.iter().chain(&right).cloned().collect();
+                                        let left: Vec<_> = close_candidates[..index]
+                                            .iter()
+                                            .flatten()
+                                            .cloned()
+                                            .collect();
+                                        let right: Vec<_> = close_candidates[index + 1..]
+                                            .iter()
+                                            .flatten()
+                                            .cloned()
+                                            .collect();
+                                        let others: Vec<_> =
+                                            left.iter().chain(&right).cloned().collect();
                                         // Close the clicked tab last so it survives if one tab must stay open.
                                         let mut all = others.clone();
-                                        all.extend(close_candidates[index].iter().filter(|_| can_close).cloned());
+                                        all.extend(
+                                            close_candidates[index]
+                                                .iter()
+                                                .filter(|_| can_close)
+                                                .cloned(),
+                                        );
                                         let menu = menu
                                             .item(PopupMenuItem::new("Rename tab…").on_click(
                                                 move |_, window, cx| {
                                                     let _ = rename_app.update(cx, |this, cx| {
-                                                        this.open_rename_sql_tab(&rename_tab, window, cx);
+                                                        this.open_rename_sql_tab(
+                                                            &rename_tab,
+                                                            window,
+                                                            cx,
+                                                        );
                                                     });
                                                 },
                                             ))
@@ -739,7 +802,10 @@ impl MaxLearningApp {
                                                 move |_, window, cx| {
                                                     let _ = duplicate_app.update(cx, |this, cx| {
                                                         this.duplicate_sql_tab(
-                                                            &duplicate_group, &duplicate_tab, window, cx,
+                                                            &duplicate_group,
+                                                            &duplicate_tab,
+                                                            window,
+                                                            cx,
                                                         );
                                                     });
                                                 },
@@ -753,7 +819,9 @@ impl MaxLearningApp {
                                                         let tab = split_tab.clone();
                                                         window.defer(cx, move |window, cx| {
                                                             let _ = app.update(cx, |this, cx| {
-                                                                this.split_sql_tab(&group, &tab, window, cx);
+                                                                this.split_sql_tab(
+                                                                    &group, &tab, window, cx,
+                                                                );
                                                             });
                                                         });
                                                     }),
@@ -763,31 +831,44 @@ impl MaxLearningApp {
                                             .item(move_item("Move right", right_tab.clone()))
                                             .item(PopupMenuItem::separator());
                                         menu.item(
-                                            PopupMenuItem::new(if pinned { "Unpin tab" } else { "Pin tab" })
-                                                .on_click(move |_, _, cx| {
-                                                    let _ = pin_app.update(cx, |this, cx| {
-                                                        this.toggle_sql_tab_pin(&pin_tab, cx);
-                                                    });
-                                                }),
+                                            PopupMenuItem::new(if pinned {
+                                                "Unpin tab"
+                                            } else {
+                                                "Pin tab"
+                                            })
+                                            .on_click(move |_, _, cx| {
+                                                let _ = pin_app.update(cx, |this, cx| {
+                                                    this.toggle_sql_tab_pin(&pin_tab, cx);
+                                                });
+                                            }),
                                         )
                                         .item(
-                                            PopupMenuItem::new(if locked { "Unlock tab" } else { "Lock tab" })
-                                                .on_click(move |_, _, cx| {
-                                                    let _ = lock_app.update(cx, |this, cx| {
-                                                        this.toggle_sql_tab_lock(&lock_tab, cx);
-                                                    });
-                                                }),
+                                            PopupMenuItem::new(if locked {
+                                                "Unlock tab"
+                                            } else {
+                                                "Lock tab"
+                                            })
+                                            .on_click(move |_, _, cx| {
+                                                let _ = lock_app.update(cx, |this, cx| {
+                                                    this.toggle_sql_tab_lock(&lock_tab, cx);
+                                                });
+                                            }),
                                         )
                                         .item(PopupMenuItem::separator())
                                         .item(
                                             PopupMenuItem::new("Close tab")
                                                 .disabled(!can_close)
                                                 .on_click(move |_, window, cx| {
-                                                    let (app, group, tab) =
-                                                        (close_app.clone(), close_group.clone(), close_tab.clone());
+                                                    let (app, group, tab) = (
+                                                        close_app.clone(),
+                                                        close_group.clone(),
+                                                        close_tab.clone(),
+                                                    );
                                                     window.defer(cx, move |window, cx| {
                                                         let _ = app.update(cx, |app, cx| {
-                                                            app.close_sql_tab(&group, &tab, window, cx);
+                                                            app.close_sql_tab(
+                                                                &group, &tab, window, cx,
+                                                            );
                                                         });
                                                     });
                                                 }),
@@ -812,15 +893,17 @@ impl MaxLearningApp {
                                     })),
                             )
                             .when(has_split, |tabs| {
-                                tabs.child(pane_drop_target.attach(
-                                    div()
-                                        .id(("query-tab-drop-space", pane_idx))
-                                        .flex_1()
-                                        .min_w(px(20.0))
-                                        .h_full(),
-                                    palette,
-                                    cx,
-                                ))
+                                tabs.child(
+                                    pane_drop_target.attach(
+                                        div()
+                                            .id(("query-tab-drop-space", pane_idx))
+                                            .flex_1()
+                                            .min_w(px(20.0))
+                                            .h_full(),
+                                        palette,
+                                        cx,
+                                    ),
+                                )
                             }),
                     ),
             )
@@ -837,11 +920,8 @@ impl MaxLearningApp {
                     .child(if let Some(editor) = editor_entity {
                         Input::new(&editor)
                             .diagnostic_summary(true)
-                            .when(sql_server_editor, |input| {
-                                input.highlight_theme(crate::ui::theme::sql_server_highlight_theme(palette.is_dark))
-                            })
                             .rounded_none()
-                            .font_family("Menlo")
+                            .font_family(gpui_component::Theme::global(cx).mono_font_family.clone())
                             .h_full()
                             .bordered(false)
                             .text_size(px(self.preferences.editor_font_size))
@@ -1041,33 +1121,61 @@ impl MaxLearningApp {
                                     .get(running_gid)
                                     .map(|started| started.elapsed().as_millis())
                                     .unwrap_or(0);
-                                let executing = self.running_sql_targets.contains_key(running_gid);
+                                let stopping = self.is_sql_cancelling(running_gid);
                                 let stop_gid = running_gid.to_owned();
                                 el.child(
                                     div()
-                                        .font_family("Menlo")
+                                        .font_family(gpui_component::Theme::global(cx).mono_font_family.clone())
                                         .text_size(px(11.0))
                                         .text_color(palette.secondary)
                                         .child(format_query_elapsed(elapsed_ms)),
                                 )
-                                .when(executing, |el| {
-                                    el.child(
-                                        Button::new(("stop-query", pane_idx))
-                                            .danger()
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(
-                                                Icon::empty()
-                                                    .path("icons/square.svg")
-                                                    .size(px(11.5))
-                                                    .text_color(palette.danger),
-                                            )
-                                            .tooltip("Stop query")
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.cancel_sql_query(&stop_gid, cx);
-                                            })),
-                                    )
-                                })
+                                .child(
+                                    div()
+                                        .id(("stop-query", pane_idx))
+                                        .w(px(22.0))
+                                        .h(px(22.0))
+                                        .flex_shrink_0()
+                                        .rounded(px(4.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .when(stopping, |el| el.opacity(0.55))
+                                        .hover(move |style| {
+                                            style.bg(gpui::Rgba {
+                                                a: 0.14,
+                                                ..palette.danger
+                                            })
+                                        })
+                                        .active(move |style| {
+                                            style.bg(gpui::Rgba {
+                                                a: 0.24,
+                                                ..palette.danger
+                                            })
+                                        })
+                                        .tooltip(move |window, cx| {
+                                            gpui_component::tooltip::Tooltip::new(if stopping {
+                                                "Stopping query..."
+                                            } else {
+                                                "Stop query"
+                                            })
+                                            .build(window, cx)
+                                        })
+                                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.cancel_sql_query(&stop_gid, cx);
+                                        }))
+                                        .child(
+                                            Icon::empty()
+                                                .path("icons/circle-stop.svg")
+                                                .size(px(15.0))
+                                                .text_color(palette.danger),
+                                        ),
+                                )
                             })
                             .when_some(
                                 status_summary.filter(|_| running_query.is_none()),
@@ -1339,7 +1447,7 @@ impl MaxLearningApp {
         let Some(res) = result else {
             return div()
                 .p(px(12.0))
-                .font_family("Menlo")
+                .font_family(self.preferences.appearance.code_font.clone())
                 .text_size(px(11.5))
                 .text_color(palette.muted)
                 .child("Press F5 or Cmd/Ctrl + Enter to execute the active SQL query.")
@@ -1351,7 +1459,7 @@ impl MaxLearningApp {
             .h_full()
             .overflow_y_scroll()
             .p(px(10.0))
-            .font_family("Menlo")
+            .font_family(self.preferences.appearance.code_font.clone())
             .flex()
             .flex_col()
             .gap(px(4.0))
@@ -1411,12 +1519,17 @@ impl MaxLearningApp {
             folder: &std::path::Path,
             depth: usize,
             search: &str,
-            rows: &mut Vec<(std::path::PathBuf, usize, crate::sql_files::SqlFolderEntry)>,
+            rows: &mut Vec<(std::path::PathBuf, usize, crate::sql::files::SqlFolderEntry)>,
         ) {
-            let Some(entries) = app.sql_folder_entries.get(folder) else { return };
+            let Some(entries) = app.sql_folder_entries.get(folder) else {
+                return;
+            };
             for entry in entries {
                 let path = folder.join(&entry.name);
-                if entry.directory || search.is_empty() || entry.name.to_lowercase().contains(search) {
+                if entry.directory
+                    || search.is_empty()
+                    || entry.name.to_lowercase().contains(search)
+                {
                     rows.push((path.clone(), depth, entry.clone()));
                 }
                 if entry.directory && app.expanded_sql_folders.contains(&path) {
@@ -1425,123 +1538,113 @@ impl MaxLearningApp {
             }
         }
 
-        let search = self.sql_folder_search.read(cx).value().trim().to_lowercase();
+        let search = self
+            .sql_folder_search
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
         let mut rows = Vec::new();
         collect_rows(self, std::path::Path::new(""), 0, &search, &mut rows);
 
+        let file_count = rows.iter().filter(|(_, _, entry)| !entry.directory).count();
+        let active_path = self
+            .active_results_tab()
+            .and_then(|(_, tab)| tab.file_path.as_deref())
+            .and_then(|path| {
+                self.sql_folder_path
+                    .as_ref()
+                    .and_then(|root| std::path::Path::new(path).strip_prefix(root).ok())
+            })
+            .map(std::path::Path::to_owned);
+        let opened_paths: std::collections::HashSet<_> = self
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.sql_tabs)
+            .filter_map(|tab| tab.file_path.as_deref())
+            .filter_map(|path| {
+                self.sql_folder_path
+                    .as_ref()
+                    .and_then(|root| std::path::Path::new(path).strip_prefix(root).ok())
+            })
+            .map(std::path::Path::to_owned)
+            .collect();
+        let location = self
+            .sql_folder_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "Choose a folder to browse your SQL files".into());
+
         div()
             .id("sql-folder-sidebar")
-            .w(px(272.0))
+            .w(px(300.0))
             .max_w(gpui::relative(0.4))
             .h_full()
             .flex_shrink_0()
-            .bg(palette.sidebar)
+            .bg(palette.surface)
             .border_l_1()
             .border_color(palette.line)
-            .flex()
-            .flex_col()
-            .overflow_hidden()
+            .flex().flex_col().overflow_hidden()
             .child(
-                div()
-                    .h(px(40.0))
-                    .px(px(10.0))
-                    .border_b_1()
-                    .border_color(palette.subtle_line)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(palette.secondary)
-                            .child("SQL FOLDER"),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .id("sql-files-choose-folder")
-                                    .px(px(6.0))
-                                    .py(px(2.0))
-                                    .rounded(px(4.0))
-                                    .bg(palette.surface)
-                                    .border_1()
-                                    .border_color(palette.line)
-                                    .cursor_pointer()
-                                    .text_size(px(10.5))
-                                    .text_color(palette.text)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.choose_and_load_sql_folder(window, cx);
-                                    }))
-                                    .child("Choose folder"),
-                            )
-                            .child(
-                                div()
-                                    .id("sql-files-refresh")
-                                    .w(px(22.0))
-                                    .h(px(22.0))
-                                    .rounded(px(4.0))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .hover(|s| s.bg(palette.hover))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.reload_sql_folder_entries(cx);
-                                    }))
-                                    .child(
-                                        Icon::empty()
-                                            .path("icons/rotate-cw.svg")
-                                            .size(px(12.0))
-                                            .text_color(palette.muted),
-                                    ),
-                            )
-                            .when(self.sql_folder_path.is_some(), |tools| {
-                                let parent = self.sql_folder_relative.clone();
-                                tools.child(
-                                    Button::new("sql-folder-new").ghost().xsmall()
-                                        .icon(Icon::empty().path("icons/plus.svg").size(px(12.0)))
-                                        .tooltip("New folder")
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.open_sql_folder_name_dialog(
-                                                super::SqlFolderNameAction::CreateFolder { parent: parent.clone() },
-                                                window, cx,
-                                            );
-                                        })),
-                                )
-                            })
-                            .child(
-                                Button::new("sql-folder-close").ghost().xsmall()
-                                    .icon(Icon::empty().path("icons/close.svg").size(px(12.0)))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.close_sql_folder_panel(window, cx);
-                                    })),
-                            ),
-                    ),
+                div().h(px(42.0)).flex_shrink_0().px(px(12.0))
+                    .border_b_1().border_color(palette.line).flex().items_center().gap(px(8.0))
+                    .child(Icon::empty().path("icons/folder.svg").size(px(15.0)).text_color(palette.secondary))
+                    .child(div().flex_1().text_size(px(12.5)).font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(palette.text).child("SQL Folder"))
+                    .child(Button::new("sql-files-refresh").ghost().xsmall()
+                        .icon(Icon::empty().path("icons/rotate-cw.svg").size(px(13.0)))
+                        .tooltip("Refresh folder")
+                        .on_click(cx.listener(|app, _, _, cx| app.reload_sql_folder_entries(cx))))
+                    .child(Button::new("sql-folder-close").ghost().xsmall()
+                        .icon(Icon::empty().path("icons/close.svg").size(px(13.0)))
+                        .tooltip("Close SQL Folder")
+                        .on_click(cx.listener(|app, _, window, cx| app.close_sql_folder_panel(window, cx)))),
             )
-            .child(sql_file_drop(
-                div().id("sql-folder-root")
-                    .h(px(26.0)).px(px(10.0)).flex().items_center().gap(px(6.0))
-                    .border_b_1().border_color(palette.subtle_line)
-                    .when(self.sql_folder_relative.as_os_str().is_empty(), |row| row.bg(palette.hover))
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.sql_folder_relative.clear();
-                        cx.notify();
-                    }))
-                    .child(Icon::empty().path("icons/folder-open.svg").size(px(13.0)).text_color(palette.secondary))
-                    .child(div().truncate().text_size(px(11.0)).child(folder_label)),
-                std::path::PathBuf::new(), palette, cx,
+            .child(div().px(px(10.0)).pt(px(10.0)).pb(px(8.0)).flex().items_center().gap(px(6.0))
+                .child(Button::new("sql-files-choose-folder").ghost().small()
+                    .icon(Icon::empty().path("icons/folder-open.svg").size(px(13.0)))
+                    .label("Open folder…")
+                    .on_click(cx.listener(|app, _, window, cx| app.choose_and_load_sql_folder(window, cx))))
+                .child(div().flex_1())
+                .when(self.sql_folder_path.is_some(), |tools| {
+                    let parent = self.sql_folder_relative.clone();
+                    tools.child(Button::new("sql-folder-new").ghost().xsmall()
+                        .icon(Icon::empty().path("icons/plus.svg").size(px(13.0)))
+                        .label("New folder")
+                        .tooltip("Create a folder in the selected directory")
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            app.open_sql_folder_name_dialog(
+                                super::SqlFolderNameAction::CreateFolder { parent: parent.clone() }, window, cx,
+                            );
+                        })))
+                }))
+            .child(div().px(px(10.0)).pb(px(10.0)).child(
+                super::theme::text_field(&self.sql_folder_search).cleanable(true).shadow_none()
+                    .prefix(Icon::empty().path("icons/search.svg").size(px(13.0)).text_color(palette.muted)),
             ))
-            .child(div().p(px(6.0)).child(
-                Input::new(&self.sql_folder_search).small().cleanable(true),
-            ))
+            .child(div().mx(px(10.0)).mb(px(8.0)).rounded(px(6.0)).border_1().border_color(palette.line)
+                .overflow_hidden().child(sql_file_drop(
+                    div().id("sql-folder-root").px(px(10.0)).py(px(9.0))
+                        .flex().flex_col().gap(px(4.0)).cursor_pointer()
+                        .bg(palette.surface)
+                        .when(self.sql_folder_relative.as_os_str().is_empty(), |row| row.bg(palette.header))
+                        .on_click(cx.listener(|app, _, _, cx| { app.sql_folder_relative.clear(); cx.notify(); }))
+                        .child(div().flex().items_center().gap(px(7.0))
+                            .child(Icon::empty().path("icons/folder-open.svg").size(px(14.0)).text_color(palette.secondary))
+                            .child(div().flex_1().min_w_0().truncate().text_size(px(12.0))
+                                .font_weight(gpui::FontWeight::MEDIUM).text_color(palette.text).child(folder_label)))
+                        .child(div().truncate().text_size(px(10.0)).text_color(palette.muted).child(location)),
+                    std::path::PathBuf::new(), palette, cx,
+                )))
             .child(if rows.is_empty() {
-                div().p(px(10.0)).text_size(px(12.0)).text_color(palette.muted)
-                    .child(if search.is_empty() { "No SQL files in this folder." } else { "No matching files." })
+                div().flex_1().p(px(24.0)).flex().flex_col().items_center().gap(px(10.0))
+                    .child(Icon::empty().path(if search.is_empty() { "icons/folder.svg" } else { "icons/search.svg" })
+                        .size(px(26.0)).text_color(palette.muted))
+                    .child(div().text_size(px(12.0)).text_color(palette.secondary)
+                        .child(if self.sql_folder_path.is_none() { "Open a SQL folder to get started" }
+                            else if search.is_empty() { "No SQL files yet" } else { "No matching files" }))
+                    .child(div().text_size(px(11.0)).text_color(palette.muted)
+                        .child(if search.is_empty() { "Your .sql files and folders will appear here." } else { "Try a different file name." }))
                     .into_any_element()
             } else {
                 uniform_list("sql-files-tree", rows.len(), cx.processor(
@@ -1551,18 +1654,23 @@ impl MaxLearningApp {
                             let relative = relative.clone();
                             let is_dir = entry.directory;
                             let expanded = app.expanded_sql_folders.contains(&relative);
-                            let selected = is_dir && app.sql_folder_relative == relative;
+                            let selected = if is_dir { app.sql_folder_relative == relative }
+                                else { active_path.as_ref() == Some(&relative) };
+                            let opened = !is_dir && opened_paths.contains(&relative);
                             let open_path = relative.clone();
                                 let menu_path = relative.clone();
                                 let app = cx.weak_entity();
                                 let row = div()
                                     .id("sql-folder-entry-row")
-                                    .h(px(24.0))
-                                    .pl(px(7.0 + *depth as f32 * 13.0))
-                                    .pr(px(6.0))
+                                    .relative().h(px(30.0))
+                                    .pl(px(8.0 + *depth as f32 * 14.0))
+                                    .pr(px(8.0))
                                     .rounded(px(4.0))
                                     .cursor_pointer()
-                                    .when(selected, |row| row.bg(palette.accent_soft))
+                                    .when(selected, |row| row.bg(palette.header))
+                                    .children((0..*depth).map(|level| div().absolute()
+                                        .left(px(13.0 + level as f32 * 14.0)).top_0().bottom_0()
+                                        .w(px(1.0)).bg(palette.subtle_line)))
                                     .hover(|s| s.bg(palette.hover))
                                     .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                                         if is_dir || event.click_count() == 2 {
@@ -1573,7 +1681,7 @@ impl MaxLearningApp {
                                     .items_center()
                                     .gap(px(6.0))
                                     .child(
-                                        div().w(px(10.0)).flex_shrink_0().when(is_dir, |el| {
+                                        div().w(px(12.0)).flex_shrink_0().when(is_dir, |el| {
                                             el.child(Icon::empty()
                                                 .path(if expanded { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" })
                                                 .size(px(10.0)).text_color(palette.secondary))
@@ -1586,20 +1694,20 @@ impl MaxLearningApp {
                                             } else {
                                                 "icons/file-code.svg"
                                             })
-                                            .size(px(12.5))
-                                            .text_color(if is_dir {
-                                                palette.amber
-                                            } else {
-                                                palette.accent
-                                            }),
+                                            .size(px(14.0))
+                                            .flex_shrink_0()
+                                            .text_color(palette.secondary),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(12.0))
                                             .text_color(palette.text)
-                                            .truncate()
+                                            .flex_1().min_w_0().truncate()
+                                            .when(selected, |label| label.font_weight(gpui::FontWeight::MEDIUM))
                                             .child(entry.name.clone()),
                                     )
+                                    .when(opened, |row| row.child(div().size(px(4.0)).rounded_full()
+                                        .flex_shrink_0().bg(palette.secondary)))
                                     .when(is_dir, |row| sql_file_drop(row, relative.clone(), palette, cx))
                                     .when(!is_dir, |row| {
                                         row.on_drag(
@@ -1607,7 +1715,7 @@ impl MaxLearningApp {
                                             |drag, _, _, cx| cx.new(|_| drag.clone()),
                                         )
                                     });
-                                Some(div().id(SharedString::from(format!("sql-folder-entry:{}", relative.display()))).child(
+                                Some(div().id(SharedString::from(format!("sql-folder-entry:{}", relative.display()))).px(px(6.0)).child(
                                     row.context_menu(move |menu, _, _| {
                                         let (rename_app, rename_path) = (app.clone(), menu_path.clone());
                                         let (delete_app, delete_path) = (app.clone(), menu_path.clone());
@@ -1637,5 +1745,9 @@ impl MaxLearningApp {
                     },
                 )).flex_1().min_h_0().into_any_element()
             })
+            .child(div().h(px(30.0)).flex_shrink_0().px(px(12.0)).border_t_1().border_color(palette.line)
+                .flex().items_center().justify_between().gap(px(8.0)).text_size(px(10.0)).text_color(palette.muted)
+                .child(format!("{file_count} {}", if file_count == 1 { "file shown" } else { "files shown" }))
+                .child("Double-click to open"))
     }
 }

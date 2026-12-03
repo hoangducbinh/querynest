@@ -48,6 +48,8 @@ impl TextElement {
                     state.update(cx, |state, cx| {
                         state.on_drag_move(event, window, cx);
                     });
+                } else if state.read(cx).multi_cursor_drag.is_some() {
+                    state.update(cx, |state, _| state.multi_cursor_drag = None);
                 }
             }
         });
@@ -55,7 +57,9 @@ impl TextElement {
             let state = self.state.clone();
 
             move |event: &MouseUpEvent, _, window, cx| {
-                if event.button == MouseButton::Left && state.read(cx).selecting {
+                if event.button == MouseButton::Left
+                    && (state.read(cx).selecting || state.read(cx).multi_cursor_drag.is_some())
+                {
                     state.update(cx, |state, cx| {
                         state.on_mouse_up(event, window, cx);
                     });
@@ -449,6 +453,43 @@ impl TextElement {
         paths
     }
 
+    fn layout_secondary_selections(
+        &self,
+        layout: &LastLayout,
+        bounds: &Bounds<Pixels>,
+        cx: &App,
+    ) -> (Vec<Path<Pixels>>, Vec<Bounds<Pixels>>) {
+        let state = self.state.read(cx);
+        let mut paths = Vec::new();
+        let mut cursors = Vec::new();
+        let height = layout.line_height * match state.size {
+            crate::Size::Large => 1.0, crate::Size::Small => 0.75, _ => 0.85,
+        };
+        for selection in &state.secondary_selections {
+            let range = selection.start.max(layout.visible_range_offset.start)
+                ..selection.end.min(layout.visible_range_offset.end);
+            if let Some(path) = Self::layout_match_range(range, layout, bounds) { paths.push(path); }
+            if selection.end < layout.visible_range_offset.start || selection.end > layout.visible_range_offset.end { continue; }
+            let mut offset = layout.visible_range_offset.start;
+            let mut y = layout.visible_top;
+            for line in layout.lines.iter() {
+                if selection.end >= offset && selection.end <= offset + line.len()
+                    && let Some(position) = line.position_for_index(selection.end - offset, layout.line_height)
+                {
+                    cursors.push(Bounds::new(
+                        bounds.origin + point(layout.line_number_width + position.x,
+                            y + position.y + (layout.line_height - height) / 2.0),
+                        size(CURSOR_WIDTH, height),
+                    ));
+                    break;
+                }
+                offset += line.len() + 1;
+                y += line.size(layout.line_height).height;
+            }
+        }
+        (paths, cursors)
+    }
+
     fn layout_selections(
         &self,
         last_layout: &LastLayout,
@@ -796,6 +837,8 @@ pub(super) struct PrepaintState {
     /// row index (zero based), no wrap, same line as the cursor.
     current_row: Option<usize>,
     selection_path: Option<Path<Pixels>>,
+    secondary_selection_paths: Vec<Path<Pixels>>,
+    secondary_cursor_bounds: Vec<Bounds<Pixels>>,
     hover_highlight_path: Option<Path<Pixels>>,
     search_match_paths: Vec<(Path<Pixels>, bool)>,
     document_color_paths: Vec<(Path<Pixels>, Hsla)>,
@@ -1156,6 +1199,7 @@ impl Element for TextElement {
 
         let search_match_paths = self.layout_search_matches(&last_layout, &mut bounds, cx);
         let selection_path = self.layout_selections(&last_layout, &mut bounds, cx);
+        let (secondary_selection_paths, secondary_cursor_bounds) = self.layout_secondary_selections(&last_layout, &bounds, cx);
         let hover_highlight_path = self.layout_hover_highlight(&last_layout, &mut bounds, cx);
         let document_color_paths =
             self.layout_document_colors(&document_colors, &last_layout, &bounds);
@@ -1220,7 +1264,8 @@ impl Element for TextElement {
             cursor_scroll_offset,
             current_row,
             selection_path,
-            search_match_paths,
+            secondary_selection_paths,
+            secondary_cursor_bounds,            search_match_paths,
             hover_highlight_path,
             hover_definition_hitbox,
             document_color_paths,
@@ -1341,6 +1386,10 @@ impl Element for TextElement {
                 window.paint_path(path, cx.theme().selection);
             }
 
+            for path in &prepaint.secondary_selection_paths {
+                window.paint_path(path.clone(), cx.theme().selection);
+            }
+
             // Paint hover highlight
             if let Some(path) = prepaint.hover_highlight_path.take() {
                 window.paint_path(path, secondary_selection);
@@ -1389,6 +1438,12 @@ impl Element for TextElement {
                     _ = ghost_line.paint(ghost_p, line_height, window, cx);
                     offset_y += line_height;
                 }
+            }
+        }
+
+        if focused && show_cursor {
+            for bounds in &prepaint.secondary_cursor_bounds {
+                window.paint_quad(fill(*bounds, cx.theme().caret));
             }
         }
 

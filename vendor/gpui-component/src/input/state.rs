@@ -276,6 +276,10 @@ pub struct InputState {
     /// - "Hello 世界💝" = 16
     /// - "💝" = 4
     pub(super) selected_range: Selection,
+    pub(super) secondary_selections: Vec<Selection>,
+    secondary_marked_ranges: Vec<Selection>,
+    /// Anchor column and last pointer row while modifier-dragging multiple carets.
+    pub(super) multi_cursor_drag: Option<(Position, Option<usize>)>,
     pub(super) search_panel: Option<Entity<SearchPanel>>,
     pub(super) searchable: bool,
     /// Range for save the selected word, use to keep word range when drag move.
@@ -379,6 +383,9 @@ impl InputState {
             blink_cursor,
             history,
             selected_range: Selection::default(),
+            secondary_selections: Vec::new(),
+            secondary_marked_ranges: Vec::new(),
+            multi_cursor_drag: None,
             search_panel: None,
             searchable: false,
             selected_word_range: None,
@@ -609,6 +616,7 @@ impl InputState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.clear_secondary_selections();
         self.history.ignore = true;
         let was_disabled = self.disabled;
         self.disabled = false;
@@ -861,6 +869,7 @@ impl InputState {
     }
 
     pub(super) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        self.clear_secondary_selections();
         self.selected_range = (0..self.text.len()).into();
         cx.notify();
     }
@@ -1036,6 +1045,10 @@ impl InputState {
     }
 
     pub(super) fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.secondary_selections.is_empty() {
+            self.delete_multiple(true, window, cx);
+            return;
+        }
         if self.selected_range.is_empty() {
             self.select_to(self.previous_boundary(self.cursor()), cx)
         }
@@ -1044,6 +1057,10 @@ impl InputState {
     }
 
     pub(super) fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.secondary_selections.is_empty() {
+            self.delete_multiple(false, window, cx);
+            return;
+        }
         if self.selected_range.is_empty() {
             self.select_to(self.next_boundary(self.cursor()), cx)
         }
@@ -1184,6 +1201,13 @@ impl InputState {
     }
 
     pub(super) fn escape(&mut self, action: &Escape, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.secondary_selections.is_empty() && self.ime_marked_range.is_none() {
+            self.clear_secondary_selections();
+            self.hide_context_menu(cx);
+            cx.notify();
+            return;
+        }
+
         if self.handle_action_for_context_menu(Box::new(action.clone()), window, cx) {
             return;
         }
@@ -1227,8 +1251,20 @@ impl InputState {
             }
         }
 
+        self.multi_cursor_drag = None;
         self.selecting = true;
         let offset = self.index_for_mouse_position(event.position);
+
+        if self.mode.is_code_editor() && !self.disabled && event.button == MouseButton::Left
+            && (event.modifiers.platform || event.modifiers.control || event.modifiers.alt)
+            && self.ime_marked_range.is_none()
+        {
+            self.selecting = false;
+            self.add_secondary_cursor(offset, cx);
+            self.multi_cursor_drag = Some((self.text.offset_to_position(offset), None));
+            return;
+        }
+        if event.button == MouseButton::Left { self.clear_secondary_selections(); }
 
         if self.handle_click_hover_definition(event, offset, window, cx) {
             return;
@@ -1254,6 +1290,7 @@ impl InputState {
     }
 
     pub(super) fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.multi_cursor_drag = None;
         if self.selected_range.is_empty() {
             self.selection_reversed = false;
         }
@@ -1267,6 +1304,8 @@ impl InputState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.multi_cursor_drag.is_some() { return; }
+
         // Show diagnostic popover on mouse move
         let offset = self.index_for_mouse_position(event.position);
         self.handle_mouse_move(offset, event, window, cx);
@@ -1435,6 +1474,7 @@ impl InputState {
             return;
         }
 
+        self.clear_secondary_selections();
         let had_selection = !self.selected_range.is_empty();
         let target_range = if had_selection {
             self.selected_range.start.min(self.selected_range.end)
@@ -1485,20 +1525,26 @@ impl InputState {
     }
 
     pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_range.is_empty() {
+        if self.all_selections().iter().all(Selection::is_empty) {
             return;
         }
 
-        let selected_text = self.text.slice(self.selected_range).to_string();
+        let mut selections = self.all_selections();
+        selections.sort_by_key(|range| range.start);
+        let selected_text = selections.iter().filter(|range| !range.is_empty())
+            .map(|range| self.text.slice(*range).to_string()).collect::<Vec<_>>().join("\n");
         cx.write_to_clipboard(ClipboardItem::new_string(selected_text));
     }
 
     pub(super) fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_range.is_empty() {
+        if self.all_selections().iter().all(Selection::is_empty) {
             return;
         }
 
-        let selected_text = self.text.slice(self.selected_range).to_string();
+        let mut selections = self.all_selections();
+        selections.sort_by_key(|range| range.start);
+        let selected_text = selections.iter().filter(|range| !range.is_empty())
+            .map(|range| self.text.slice(*range).to_string()).collect::<Vec<_>>().join("\n");
         cx.write_to_clipboard(ClipboardItem::new_string(selected_text));
 
         self.replace_text_in_range_silent(None, "", window, cx);
@@ -1516,6 +1562,111 @@ impl InputState {
         }
     }
 
+    pub(super) fn clear_secondary_selections(&mut self) {
+        self.secondary_selections.clear();
+        self.secondary_marked_ranges.clear();
+        self.multi_cursor_drag = None;
+    }
+
+    fn all_selections(&self) -> Vec<Selection> {
+        std::iter::once(self.selected_range).chain(self.secondary_selections.iter().copied()).collect()
+    }
+
+    fn restore_selections(&mut self, selections: Vec<Selection>) {
+        if let Some(primary) = selections.first() {
+            self.selected_range = *primary;
+            self.secondary_selections = selections[1..].to_vec();
+            self.selection_reversed = false;
+        }
+    }
+
+    fn add_secondary_cursor(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.hide_context_menu(cx);
+        if self.selected_range.contains(offset) || (self.selected_range.is_empty() && self.cursor() == offset) {
+            if let Some(previous) = self.secondary_selections.pop() {
+                self.selected_range = previous;
+                self.selection_reversed = false;
+                cx.notify();
+            }
+            return;
+        }
+        if let Some(index) = self.secondary_selections.iter().position(|range| range.contains(offset) || range.end == offset) {
+            self.secondary_selections.remove(index);
+        } else {
+            self.secondary_selections.push(self.selected_range);
+            self.selected_range = (offset..offset).into();
+            self.selection_reversed = false;
+        }
+        self.pause_blink_cursor(cx);
+        cx.notify();
+    }
+
+    pub(super) fn move_multiple_horizontal(&mut self, right: bool, cx: &mut Context<Self>) -> bool {
+        if self.secondary_selections.is_empty() { return false; }
+        let ranges = self.all_selections().iter().map(|selection| {
+            let offset = if selection.is_empty() {
+                if right { self.next_boundary(selection.end) } else { self.previous_boundary(selection.start) }
+            } else if right { selection.end } else { selection.start };
+            offset..offset
+        }).collect::<Vec<_>>();
+        let ranges = super::multi_cursor::normalize(&ranges);
+        self.restore_selections(ranges.into_iter().map(Into::into).collect());
+        self.scroll_to(self.cursor(), None, cx);
+        self.pause_blink_cursor(cx);
+        cx.notify();
+        true
+    }
+
+    fn delete_multiple(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled { return; }
+        let ranges = self.all_selections().iter().map(|selection| {
+            if !selection.is_empty() { Range::from(*selection) }
+            else if backwards { self.previous_boundary(selection.start)..selection.end }
+            else { selection.start..self.next_boundary(selection.end) }
+        }).collect::<Vec<_>>();
+        let primary = ranges[0].clone();
+        self.secondary_marked_ranges = ranges[1..].iter().cloned().map(Into::into).collect();
+        self.replace_multiple(primary, "", false, window, cx);
+    }
+
+    fn replace_multiple(&mut self, primary: Range<usize>, inserted: &str, composing: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let old_selections = self.all_selections();
+        let was_composing = self.ime_marked_range.is_some();
+        let secondary = if self.secondary_marked_ranges.is_empty() { &self.secondary_selections }
+            else { &self.secondary_marked_ranges };
+        let ranges = std::iter::once(primary).chain(secondary.iter().copied().map(Into::into)).collect::<Vec<_>>();
+        let ranges = super::multi_cursor::normalize(&ranges);
+        let start = ranges.iter().map(|range| range.start).min().unwrap();
+        let end = ranges.iter().map(|range| range.end).max().unwrap();
+        let old_span = self.text.slice(start..end).to_string();
+        let (replacement, inserted_ranges) = super::multi_cursor::replacement(&old_span, start, &ranges, inserted);
+        let utf16 = self.range_to_utf16(&(start..end));
+        let ignoring = self.history.ignore;
+        self.clear_secondary_selections();
+        self.ime_marked_range = None;
+        self.history.ignore = true;
+        // Update text, diagnostics and highlighter once for all cursors.
+        self.replace_text_in_range_silent(Some(utf16), &replacement, window, cx);
+        self.history.ignore = ignoring;
+        self.restore_selections(inserted_ranges.iter().map(|range| Selection::new(range.end, range.end)).collect());
+        if !ignoring {
+            let mut change = Change::new(start..end, &old_span, start..start + replacement.len(), &replacement);
+            change.old_selections = Some(old_selections);
+            change.new_selections = Some(self.all_selections());
+            if was_composing { self.history.start_grouping(); } else { self.history.start_new_group(); }
+            self.history.clear_redo();
+            self.history.push(change);
+            if !composing { self.history.end_grouping(); }
+        }
+        if composing && !inserted.is_empty() {
+            self.ime_marked_range = Some(inserted_ranges[0].clone().into());
+            self.secondary_marked_ranges = inserted_ranges[1..].iter().cloned().map(Into::into).collect();
+        }
+        self.update_preferred_column();
+        self.pause_blink_cursor(cx);
+        cx.notify();
+    }
+
     fn push_history(&mut self, text: &Rope, range: &Range<usize>, new_text: &str) {
         if self.history.ignore {
             return;
@@ -1524,27 +1675,36 @@ impl InputState {
         let old_text = text.slice(range.clone()).to_string();
         let new_range = range.start..range.start + new_text.len();
 
+        self.history.clear_redo();
         self.history
             .push(Change::new(range.clone(), &old_text, new_range, new_text));
     }
 
     pub(super) fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_secondary_selections();
+        self.ime_marked_range = None;
         self.history.ignore = true;
         if let Some(changes) = self.history.undo() {
             for change in changes {
                 let range_utf16 = self.range_to_utf16(&change.new_range.into());
+                self.clear_secondary_selections();
                 self.replace_text_in_range_silent(Some(range_utf16), &change.old_text, window, cx);
+                if let Some(selections) = change.old_selections { self.restore_selections(selections); }
             }
         }
         self.history.ignore = false;
     }
 
     pub(super) fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_secondary_selections();
+        self.ime_marked_range = None;
         self.history.ignore = true;
         if let Some(changes) = self.history.redo() {
             for change in changes {
                 let range_utf16 = self.range_to_utf16(&change.old_range.into());
+                self.clear_secondary_selections();
                 self.replace_text_in_range_silent(Some(range_utf16), &change.new_text, window, cx);
+                if let Some(selections) = change.new_selections { self.restore_selections(selections); }
             }
         }
         self.history.ignore = false;
@@ -1669,6 +1829,7 @@ impl InputState {
     ///
     /// Ensure the offset use self.next_boundary or self.previous_boundary to get the correct offset.
     pub(crate) fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.clear_secondary_selections();
         self.clear_inline_completion(cx);
 
         let offset = offset.clamp(0, self.text.len());
@@ -1700,6 +1861,7 @@ impl InputState {
 
     /// Unselects the currently selected text.
     pub fn unselect(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.clear_secondary_selections();
         let offset = self.cursor();
         self.selected_range = (offset..offset).into();
         cx.notify()
@@ -1762,6 +1924,7 @@ impl InputState {
     }
 
     fn on_blur(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.multi_cursor_drag = None;
         if self.is_context_menu_open(cx) {
             return;
         }
@@ -1812,6 +1975,29 @@ impl InputState {
         }
 
         let offset = self.index_for_mouse_position(event.position);
+
+        if let Some((anchor, last_row)) = self.multi_cursor_drag {
+            let row = self.text.offset_to_position(offset).line as usize;
+            // A plain modifier-click keeps the existing cursor set until we cross a line.
+            if (last_row.is_none() && row == anchor.line as usize) || last_row == Some(row) {
+                return;
+            }
+            let ranges = super::multi_cursor::vertical_carets(anchor.line as usize, row, |row| {
+                let offset = self.text.position_to_offset(&Position::new(row as u32, anchor.character));
+                let mut end = self.text.line_end_offset(row);
+                if end > self.text.line_start_offset(row) && self.text.char_at(end - 1) == Some('\r') {
+                    end -= 1;
+                }
+                offset.min(end)
+            });
+            self.restore_selections(ranges.into_iter().map(Into::into).collect());
+            self.multi_cursor_drag = Some((anchor, Some(row)));
+            self.selected_word_range = None;
+            self.pause_blink_cursor(cx);
+            self.scroll_to(self.cursor(), None, cx);
+            cx.notify();
+            return;
+        }
 
         if !self.selecting {
             return;
@@ -1997,6 +2183,7 @@ impl EntityInputHandler for InputState {
 
     fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
         self.ime_marked_range = None;
+        self.secondary_marked_ranges.clear();
     }
 
     /// Replace text in range.
@@ -2012,6 +2199,18 @@ impl EntityInputHandler for InputState {
     ) {
         if self.disabled {
             return;
+        }
+
+        if !self.secondary_selections.is_empty() {
+            let range = range_utf16.as_ref().map(|range| self.range_from_utf16(range))
+                .unwrap_or_else(|| self.ime_marked_range.unwrap_or(self.selected_range).into());
+            if range_utf16.is_none() || range == Range::from(self.selected_range)
+                || self.ime_marked_range.is_some_and(|marked| range == Range::from(marked))
+            {
+                self.replace_multiple(range, new_text, false, window, cx);
+                return;
+            }
+            self.clear_secondary_selections();
         }
 
         if !self.silent_replace_text
@@ -2095,6 +2294,21 @@ impl EntityInputHandler for InputState {
         cx: &mut Context<Self>,
     ) {
         if self.disabled {
+            return;
+        }
+
+        if !self.secondary_selections.is_empty() {
+            self.lsp.reset();
+            let range = range_utf16.as_ref().map(|range| self.range_from_utf16(range))
+                .unwrap_or_else(|| self.ime_marked_range.unwrap_or(self.selected_range).into());
+            self.replace_multiple(range, new_text, true, window, cx);
+            if let Some(selected) = new_selected_range_utf16 {
+                let inserted = Rope::from(new_text);
+                if let Some(marked) = self.ime_marked_range {
+                    self.selected_range = (marked.start + inserted.offset_utf16_to_offset(selected.start)
+                        ..marked.start + inserted.offset_utf16_to_offset(selected.end)).into();
+                }
+            }
             return;
         }
 

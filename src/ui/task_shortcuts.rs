@@ -8,7 +8,7 @@ use gpui::{
 use gpui_component::{
     Sizable,
     button::{Button, ButtonVariants},
-    input::{Input, InputEvent, InputState},
+    input::{InputEvent, InputState},
     menu::{ContextMenuExt, PopupMenuItem},
 };
 
@@ -21,12 +21,11 @@ pub(super) enum TaskAction {
     Results,
     Files,
     Snippets,
-    Appearance,
     Shortcuts,
 }
 
 impl TaskAction {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 8] = [
         Self::NewTab,
         Self::ReopenTab,
         Self::Connection,
@@ -34,7 +33,6 @@ impl TaskAction {
         Self::Results,
         Self::Files,
         Self::Snippets,
-        Self::Appearance,
         Self::Shortcuts,
     ];
 
@@ -47,7 +45,6 @@ impl TaskAction {
             Self::Results => "results",
             Self::Files => "files",
             Self::Snippets => "snippets",
-            Self::Appearance => "appearance",
             Self::Shortcuts => "shortcuts",
         }
     }
@@ -61,7 +58,6 @@ impl TaskAction {
             Self::Results => "Show or hide Results",
             Self::Files => "Open SQL Folder",
             Self::Snippets => "SQL snippets",
-            Self::Appearance => "Switch light or dark theme",
             Self::Shortcuts => "Keyboard shortcuts",
         }
     }
@@ -148,7 +144,6 @@ impl MaxLearningApp {
             TaskAction::Results => self.toggle_active_results(cx),
             TaskAction::Files => self.open_sql_folder_panel(window, cx),
             TaskAction::Snippets => self.open_snippet_settings(window, cx),
-            TaskAction::Appearance => self.toggle_dark_mode(cx),
             TaskAction::Shortcuts => {
                 if self.shortcut_dialog.is_some() {
                     self.close_shortcut_dialog(window, cx);
@@ -345,11 +340,21 @@ impl MaxLearningApp {
             .flex()
             .flex_col()
             .p(px(14.0))
-            .gap(px(6.0))
+            .gap(px(10.0))
+            .child(super::theme::text_field(&dialog.filter).shadow_none())
             .child(
-                Input::new(&dialog.filter)
-                    .small()
-                    .shadow_none(),
+                div()
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .bg(palette.header)
+                    .rounded(px(4.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(10.5))
+                    .text_color(palette.muted)
+                    .child(format!("COMMANDS · {}", actions.len()))
+                    .child(div().w(px(200.0)).child("KEYBOARD SHORTCUT")),
             )
             .child(
                 div()
@@ -368,8 +373,7 @@ impl MaxLearningApp {
                     })
                     .children(actions.into_iter().map(|action| {
                         let editing = dialog.recording == Some(action);
-                        let modified =
-                            self.preferences.task_shortcuts.contains_key(action.id());
+                        let modified = self.preferences.task_shortcuts.contains_key(action.id());
                         let raw_binding = self.task_binding(action);
                         let assigned = !raw_binding.is_empty();
                         let app = cx.weak_entity();
@@ -377,15 +381,14 @@ impl MaxLearningApp {
                         let row = div()
                             .id("shortcut-row")
                             .flex()
-                            .h(px(34.0))
-                            .rounded(px(4.0))
+                            .h(px(42.0))
                             .cursor_pointer()
                             .items_center()
                             .justify_between()
                             .gap(px(6.0))
-                            .px(px(6.0))
+                            .px(px(12.0))
                             .text_size(px(12.5))
-                            .when(editing, |row| row.bg(palette.accent_soft))
+                            .when(editing, |row| row.bg(palette.header))
                             .hover(|row| row.bg(palette.hover))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.record_task_shortcut(action, window, cx);
@@ -409,11 +412,20 @@ impl MaxLearningApp {
                                             .px(px(8.0))
                                             .py(px(2.0))
                                             .rounded(px(4.0))
-                                            .when(!editing && assigned, |label| label.bg(palette.header))
-                                            .font_family("Menlo")
+                                            .when(!editing && assigned, |label| {
+                                                label
+                                                    .bg(palette.header)
+                                                    .border_1()
+                                                    .border_color(palette.line)
+                                            })
+                                            .font_family(
+                                                gpui_component::Theme::global(cx)
+                                                    .mono_font_family
+                                                    .clone(),
+                                            )
                                             .text_size(px(11.0))
                                             .text_color(if editing {
-                                                palette.input_focus
+                                                palette.secondary
                                             } else if assigned {
                                                 palette.secondary
                                             } else {
@@ -426,29 +438,30 @@ impl MaxLearningApp {
                                             }),
                                     )
                                     .child(
-                                        div().w(px(48.0)).text_center().text_xs().text_color(palette.input_focus)
+                                        div()
+                                            .w(px(48.0))
+                                            .text_center()
+                                            .text_xs()
+                                            .text_color(palette.secondary)
                                             .child(if editing { "" } else { "Edit" }),
                                     ),
                             );
-                        div().id(action.id()).child(row.context_menu(
-                            move |menu, _, _| {
+                        div()
+                            .id(action.id())
+                            .child(row.context_menu(move |menu, _, _| {
                                 let change = app.clone();
                                 let remove = app.clone();
                                 let reset = app.clone();
-                                menu.item(
-                                    PopupMenuItem::new("Change shortcut…").on_click(
-                                        move |_, window, cx| {
-                                            let change = change.clone();
-                                            window.defer(cx, move |window, cx| {
-                                                let _ = change.update(cx, |this, cx| {
-                                                    this.record_task_shortcut(
-                                                        action, window, cx,
-                                                    );
-                                                });
+                                menu.item(PopupMenuItem::new("Change shortcut…").on_click(
+                                    move |_, window, cx| {
+                                        let change = change.clone();
+                                        window.defer(cx, move |window, cx| {
+                                            let _ = change.update(cx, |this, cx| {
+                                                this.record_task_shortcut(action, window, cx);
                                             });
-                                        },
-                                    ),
-                                )
+                                        });
+                                    },
+                                ))
                                 .item(
                                     PopupMenuItem::new("Remove shortcut")
                                         .disabled(!assigned)
@@ -471,8 +484,7 @@ impl MaxLearningApp {
                                             });
                                         }),
                                 )
-                            },
-                        ))
+                            }))
                     })),
             )
             .when_some(dialog.error.clone(), |el, error| {

@@ -32,6 +32,7 @@ struct Session {
     client: Mutex<Option<MsClient>>,
     read_only: bool,
     running: AtomicBool,
+    stop_requested: AtomicBool,
     cancel: Notify,
     stop: Notify,
     attention: tiberius::CancelHandle,
@@ -103,9 +104,10 @@ impl From<tiberius::error::Error> for Failure {
         }
     }
 }
-struct Running<'a>(&'a AtomicBool);
+struct Running<'a>(&'a AtomicBool, &'a AtomicBool);
 impl Drop for Running<'_> {
     fn drop(&mut self) {
+        self.1.store(false, Ordering::SeqCst);
         self.0.store(false, Ordering::SeqCst);
     }
 }
@@ -385,12 +387,18 @@ async fn run(s: &Session, sql: &str, limit: usize) -> Result<Vec<ResultSet>, Fai
             "Another query is running on this connection.",
         ));
     }
-    let _running = Running(&s.running);
+    let _running = Running(&s.running, &s.stop_requested);
     let mut guard = s.client.lock().await;
     let mut client = guard
         .take()
         .ok_or_else(|| Failure::closed("Connection closed. Reconnect to continue."))?;
     s.attention.arm();
+    if s.stop_requested.swap(false, Ordering::SeqCst) {
+        *guard = Some(client);
+        return Err(Failure::message(
+            "Query stopped. Connection kept open; remaining batches were skipped.",
+        ));
+    }
     let result = {
         // Keep the token decoder alive while ATTENTION is sent and acknowledged.
         // Dropping collect mid-token would leave the connection unsynchronized.
@@ -563,6 +571,7 @@ async fn connect_options(state: &MsState, opts: Config, read_only: bool) -> Resu
             client: Mutex::new(Some(client)),
             read_only,
             running: AtomicBool::new(false),
+            stop_requested: AtomicBool::new(false),
             cancel: Notify::new(),
         }),
     );
@@ -607,8 +616,11 @@ pub async fn ms_disconnect(state: &MsState, session_id: String) -> Result<(), Fa
 }
 pub async fn ms_cancel(state: &MsState, session_id: String) -> Result<(), Failure> {
     let s = session(state, &session_id).await?;
-    if s.running.load(Ordering::SeqCst) && s.attention.cancel() {
-        s.stop.notify_one();
+    if s.running.load(Ordering::SeqCst) {
+        s.stop_requested.store(true, Ordering::SeqCst);
+        if s.attention.cancel() {
+            s.stop.notify_one();
+        }
     }
     Ok(())
 }
@@ -748,6 +760,7 @@ mod tests {
             client: Mutex::new(Some(client)),
             read_only: false,
             running: AtomicBool::new(false),
+            stop_requested: AtomicBool::new(false),
             cancel: Notify::new(),
         });
         let printed = run(

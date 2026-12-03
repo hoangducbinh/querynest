@@ -1,4 +1,4 @@
-use crate::{models::SqlResultSet, sql_utils::format_cell_raw};
+use crate::{models::SqlResultSet, sql::utils::format_cell_raw};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

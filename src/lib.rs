@@ -1,10 +1,10 @@
+mod appearance;
 pub mod assets;
-mod excel_import;
+pub mod database;
+mod sql;
+// Preserve the public driver path for existing consumers.
+pub use database::mssql;
 pub mod models;
-pub mod mssql;
-pub(crate) mod postgres;
-pub(crate) mod sql_files;
-pub(crate) mod sql_utils;
 pub mod storage;
 pub mod ui;
 
@@ -24,6 +24,7 @@ pub fn run() {
     let app = Application::new().with_assets(AppAssets);
 
     app.run(move |cx| {
+        ui::theme::register_fonts(cx);
         gpui_component::init(cx);
         ui::result_table::init(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
@@ -65,3 +66,12 @@ pub fn run() {
         cx.activate(true);
     });
 }
+
+#[cfg(test)]
+#[path = "../vendor/gpui-component/src/input/multi_cursor.rs"]
+mod multi_cursor_regressions;
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../vendor/gpui-component/src/history.rs"]
+mod input_history_regressions;

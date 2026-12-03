@@ -255,6 +255,7 @@ impl InputState {
     }
 
     pub(super) fn indent(&mut self, block: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_secondary_selections();
         if !self.mode.is_indentable() {
             cx.propagate();
             return;
@@ -313,6 +314,7 @@ impl InputState {
     }
 
     pub(super) fn outdent(&mut self, block: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_secondary_selections();
         if !self.mode.is_indentable() {
             cx.propagate();
             return;

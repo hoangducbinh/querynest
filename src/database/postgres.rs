@@ -21,9 +21,10 @@ use tokio::sync::Mutex;
 pub struct PgState {
     sessions: Arc<Mutex<HashMap<String, Arc<Session>>>>,
 }
-struct Running<'a>(&'a AtomicBool);
+struct Running<'a>(&'a AtomicBool, &'a AtomicBool);
 impl Drop for Running<'_> {
     fn drop(&mut self) {
+        self.1.store(false, Ordering::SeqCst);
         self.0.store(false, Ordering::SeqCst);
     }
 }
@@ -33,6 +34,7 @@ struct Session {
     pid: i32,
     read_only: bool,
     running: AtomicBool,
+    cancel_requested: AtomicBool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -212,11 +214,19 @@ WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname <> 'information_schema'
 AND has_function_privilege(p.oid, 'EXECUTE')) f
 "#;
 async fn catalog(pool: &PgPool) -> Result<Value, PgFailure> {
-    let schemas: Value = sqlx::query_scalar(SCHEMAS).fetch_one(pool).await.unwrap_or(json!([]));
+    let schemas: Value = sqlx::query_scalar(SCHEMAS)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(json!([]));
     let tables: Value = sqlx::query_scalar(TABLES).fetch_one(pool).await?;
     let relationships: Value = sqlx::query_scalar(RELATIONS).fetch_one(pool).await?;
-    let functions: Value = sqlx::query_scalar(FUNCTIONS).fetch_one(pool).await.unwrap_or(json!([]));
-    Ok(json!({"schemas":schemas,"tables":tables,"relationships":relationships,"functions":functions}))
+    let functions: Value = sqlx::query_scalar(FUNCTIONS)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(json!([]));
+    Ok(
+        json!({"schemas":schemas,"tables":tables,"relationships":relationships,"functions":functions}),
+    )
 }
 pub async fn pg_connect(
     state: &PgState,
@@ -295,10 +305,7 @@ fn pool_options() -> PgPoolOptions {
             })
         })
 }
-pub async fn pg_databases(
-    state: &PgState,
-    session_id: String,
-) -> Result<Vec<String>, PgFailure> {
+pub async fn pg_databases(state: &PgState, session_id: String) -> Result<Vec<String>, PgFailure> {
     let s = session(state, &session_id).await?;
     Ok(sqlx::query_scalar("SELECT datname::text FROM pg_database WHERE datallowconn AND NOT datistemplate AND has_database_privilege(oid, 'CONNECT') ORDER BY datname").fetch_all(&s.pool).await?)
 }
@@ -357,20 +364,15 @@ async fn connect_pool(state: &PgState, pool: PgPool, read_only: bool) -> Result<
             pid,
             read_only,
             running: AtomicBool::new(false),
+            cancel_requested: AtomicBool::new(false),
         }),
     );
     Ok(json!({"sessionId":id,"serverVersion":version,"catalog":metadata}))
 }
-pub async fn pg_catalog(
-    state: &PgState,
-    session_id: String,
-) -> Result<Value, PgFailure> {
+pub async fn pg_catalog(state: &PgState, session_id: String) -> Result<Value, PgFailure> {
     catalog(&session(state, &session_id).await?.pool).await
 }
-pub async fn pg_disconnect(
-    state: &PgState,
-    session_id: String,
-) -> Result<(), PgFailure> {
+pub async fn pg_disconnect(state: &PgState, session_id: String) -> Result<(), PgFailure> {
     let entry = state.sessions.lock().await.remove(&session_id);
     if let Some(s) = entry {
         let _ = sqlx::query("SELECT pg_cancel_backend($1)")
@@ -382,12 +384,10 @@ pub async fn pg_disconnect(
     }
     Ok(())
 }
-pub async fn pg_cancel(
-    state: &PgState,
-    session_id: String,
-) -> Result<(), PgFailure> {
+pub async fn pg_cancel(state: &PgState, session_id: String) -> Result<(), PgFailure> {
     let s = session(state, &session_id).await?;
     if s.running.load(Ordering::SeqCst) {
+        s.cancel_requested.store(true, Ordering::SeqCst);
         sqlx::query("SELECT pg_cancel_backend($1)")
             .bind(s.pid)
             .execute(&s.pool)
@@ -399,9 +399,16 @@ async fn execute(
     c: &mut sqlx::PgConnection,
     sql: &str,
     limit: usize,
+    cancel_requested: &AtomicBool,
 ) -> Result<PgResult, PgFailure> {
+    if cancel_requested.load(Ordering::SeqCst) {
+        return Err(PgFailure::message("Query stopped."));
+    }
     c.clear_cached_statements().await?;
     let statement = c.prepare(sql).await?; // PostgreSQL rejects multiple statements here; never execute an unparsed batch.
+    if cancel_requested.load(Ordering::SeqCst) {
+        return Err(PgFailure::message("Query stopped."));
+    }
     read_result(c, sql, limit, statement.columns()).await
 }
 async fn read_result(
@@ -465,11 +472,24 @@ async fn preview(
     c: &mut sqlx::PgConnection,
     sql: &str,
     limit: usize,
+    cancel_requested: &AtomicBool,
 ) -> Result<PgResult, PgFailure> {
+    if cancel_requested.load(Ordering::SeqCst) {
+        return Err(PgFailure::message("Query stopped."));
+    }
     c.clear_cached_statements().await?;
     let statement = c.prepare(sql).await?;
+    if cancel_requested.load(Ordering::SeqCst) {
+        return Err(PgFailure::message("Query stopped."));
+    }
     let declaration = format!("DECLARE dbplayground_preview NO SCROLL CURSOR FOR {sql}");
     sqlx::query(&declaration).execute(&mut *c).await?;
+    if cancel_requested.load(Ordering::SeqCst) {
+        let _ = sqlx::query("CLOSE dbplayground_preview")
+            .execute(&mut *c)
+            .await;
+        return Err(PgFailure::message("Query stopped."));
+    }
     let fetch = if limit == usize::MAX {
         "FETCH ALL FROM dbplayground_preview".to_string()
     } else {
@@ -489,8 +509,9 @@ async fn run(s: &Session, sql: &str, limit: usize) -> Result<PgResult, PgFailure
     let c = guard
         .as_mut()
         .ok_or_else(|| PgFailure::message("Connection closed."))?;
+    s.cancel_requested.store(false, Ordering::SeqCst);
     s.running.store(true, Ordering::SeqCst);
-    let _running = Running(&s.running);
+    let _running = Running(&s.running, &s.cancel_requested);
     let result = if s.read_only {
         if !matches!(
             first_word(sql).as_str(),
@@ -508,17 +529,16 @@ async fn run(s: &Session, sql: &str, limit: usize) -> Result<PgResult, PgFailure
                 first_word(sql).as_str(),
                 "SELECT" | "WITH" | "VALUES" | "TABLE"
             ) {
-                preview(&mut transaction, sql, limit).await
+                preview(&mut transaction, sql, limit, &s.cancel_requested).await
             } else {
-                execute(&mut transaction, sql, limit).await
+                execute(&mut transaction, sql, limit, &s.cancel_requested).await
             };
-            transaction.rollback().await?;
+            let _ = transaction.rollback().await;
             result
         }
     } else {
-        execute(c, sql, limit).await
+        execute(c, sql, limit, &s.cancel_requested).await
     };
-    s.running.store(false, Ordering::SeqCst);
     result
 }
 pub async fn pg_query(

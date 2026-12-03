@@ -1,5 +1,5 @@
 //! Read Excel values and generate reviewable SQL without executing it.
-use crate::{models::DbEngine, sql_utils::quote_identifier};
+use crate::{models::DbEngine, sql::utils::quote_identifier};
 use calamine::{Data, Reader, open_workbook_auto};
 use std::{collections::HashSet, fmt::Write, path::Path};
 

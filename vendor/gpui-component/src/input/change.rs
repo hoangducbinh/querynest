@@ -8,6 +8,8 @@ pub struct Change {
     pub(crate) old_text: String,
     pub(crate) new_range: Selection,
     pub(crate) new_text: String,
+    pub(crate) old_selections: Option<Vec<Selection>>,
+    pub(crate) new_selections: Option<Vec<Selection>>,
     version: usize,
 }
 
@@ -23,6 +25,8 @@ impl Change {
             old_text: old_text.to_string(),
             new_range: new_range.into(),
             new_text: new_text.to_string(),
+            old_selections: None,
+            new_selections: None,
             version: 0,
         }
     }
