@@ -20,26 +20,36 @@ cargo test --lib
 cargo build --release
 ```
 
-## Windows builds
+## Desktop builds
 
-The [Build Windows workflow](.github/workflows/build-windows.yml) builds a release
-executable for Windows x64 using MSVC on `windows-2022`. It runs on pushes and
-pull requests to `desktop/gpui` or `main`, version tags (`v*`), and manual dispatch.
-The runner locates the Windows SDK shader compiler required by GPUI automatically.
+The [Build Desktop workflow](.github/workflows/build-desktop.yml) automatically
+builds release downloads on pushes and pull requests to `desktop/gpui` or `main`,
+version tags (`v*`), and manual dispatch. Each platform builds independently:
 
-To download a build:
+- **Windows x64**: `max-learning-windows-x64`, containing `max-learning.exe`.
+- **macOS Apple Silicon (M1 and later)**: `max-learning-macos-arm64`, containing
+  a `.tar.gz` archive of `Max Learning.app`.
+- **macOS Intel**: `max-learning-macos-x64`, containing the Intel `.app` archive.
+- **Linux x64**: `max-learning-linux-x64`, containing the executable and runtime
+  library list in a `.tar.gz` archive. Built on Ubuntu 22.04; requires a compatible
+  graphical desktop, GPU drivers, and system libraries. It is not an AppImage.
 
-1. Push the workflow and source changes to GitHub.
-2. Open **Actions → Build Windows** and select a successful run. To build manually,
-   choose **Run workflow** and select the branch (the workflow must first exist on
-   the repository's default branch).
-3. Download **max-learning-windows-x64** under **Artifacts**, or use the download
-   link in the run summary. Sign in to GitHub to download the artifact.
-4. Extract the ZIP and run `max-learning.exe` on Windows. `SHA256SUMS.txt` contains
-   the executable's SHA-256 checksum. Artifacts are retained for 30 days.
+Open **Actions → Build Desktop**, select a run, and download the platform artifact
+under **Artifacts**, or follow its link in the job summary. Sign in to GitHub to
+download artifacts. Extract the outer ZIP, then the `.tar.gz` archive on macOS or
+Linux. The tar archive preserves executable permissions. `SHA256SUMS.txt` contains
+a checksum. Artifacts are retained for 30 days.
 
-This produces an executable, not an installer. The workflow builds the application;
-it does not run GUI tests or database integration tests on Windows.
+To build manually, choose **Run workflow** and select a branch. The workflow must
+first exist on the repository's default branch. Local edits trigger a build only
+after they are committed and pushed to GitHub.
+
+macOS bundles use ad-hoc signing, without Apple Developer ID signing or
+notarization. macOS may ask you to approve opening the downloaded app in
+**System Settings → Privacy & Security**. Linux file dialogs require an installed
+`xdg-desktop-portal` service and a desktop portal backend (for example GTK or KDE).
+These are application builds, not installers. GUI and live database integration
+tests are not run by this packaging workflow.
 
 ## Current scope
 

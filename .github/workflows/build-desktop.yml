@@ -1,4 +1,4 @@
-name: Build Windows
+name: Build Desktop
 
 on:
   workflow_dispatch:
@@ -12,11 +12,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-${{ github.workflow }}-${{ github.ref }}
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
+  windows:
     name: Windows x64 executable
     runs-on: windows-2022
     timeout-minutes: 90
@@ -88,3 +88,89 @@ jobs:
 
           Built from commit: $env:GITHUB_SHA
           "@ >> $env:GITHUB_STEP_SUMMARY
+
+  unix:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS Apple Silicon
+            runner: macos-15
+            target: aarch64-apple-darwin
+            artifact: max-learning-macos-arm64
+          - label: macOS Intel
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            artifact: max-learning-macos-x64
+          - label: Linux x64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            artifact: max-learning-linux-x64
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+
+    steps:
+      - name: Check out source and patched dependencies
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential clang cmake pkg-config libssl-dev libfontconfig1-dev \
+            libasound2-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libvulkan1 libegl1-mesa-dev
+
+      - name: Install Rust toolchain
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install stable --profile minimal --target "$BUILD_TARGET"
+          rustc +stable --version
+          cargo +stable --version
+
+      - name: Build release executable
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+        run: cargo +stable build --release --locked --target "$BUILD_TARGET" --bin max-learning
+
+      - name: Package application
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+          ARTIFACT_NAME: ${{ matrix.artifact }}
+        run: bash scripts/ci/package-unix.sh "$BUILD_TARGET" "$ARTIFACT_NAME"
+
+      - name: Upload application
+        id: artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      - name: Add download link to build summary
+        env:
+          ARTIFACT_URL: ${{ steps.artifact.outputs.artifact-url }}
+          ARTIFACT_NAME: ${{ matrix.artifact }}
+        run: |
+          {
+            echo "## $ARTIFACT_NAME"
+            echo "[Download $ARTIFACT_NAME]($ARTIFACT_URL)"
+            echo
+            echo 'Extract the ZIP, then extract the .tar.gz archive.'
+            echo 'SHA256SUMS.txt contains the archive checksum.'
+            echo
+            echo "Built from commit: $GITHUB_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
