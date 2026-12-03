@@ -37,3 +37,6 @@ tiberius = { path = "vendor/tiberius" }
 gpui-component = { path = "vendor/gpui-component" }
 block = { path = "vendor/block" }
 proc-macro-error2 = { path = "vendor/proc-macro-error2" }
+
+# GPUI 0.2.2 transitively uses xattr 0.2.3; keep it compatible with modern libc.
+xattr = { path = "vendor/xattr" }

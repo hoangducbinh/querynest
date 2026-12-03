@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  group: desktop-${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -138,6 +138,9 @@ jobs:
           rustup toolchain install stable --profile minimal --target "$BUILD_TARGET"
           rustc +stable --version
           cargo +stable --version
+
+      - name: Test extended attribute compatibility
+        run: cargo +stable test --locked --manifest-path vendor/xattr/Cargo.toml --lib
 
       - name: Build release executable
         env:
