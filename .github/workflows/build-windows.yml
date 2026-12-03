@@ -1,0 +1,90 @@
+name: Build Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [desktop/gpui, main]
+    tags: ["v*"]
+  pull_request:
+    branches: [desktop/gpui, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Windows x64 executable
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+
+    steps:
+      - name: Check out source and patched dependencies
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Rust MSVC toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc +stable --version
+          cargo +stable --version
+
+      - name: Locate Windows shader compiler
+        run: |
+          # GPUI 0.2.2 needs fxc.exe; its hard-coded SDK version may differ
+          # from the SDK installed on the hosted runner.
+          $sdkBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $compiler = Get-ChildItem -Path $sdkBin -Filter fxc.exe -Recurse |
+            Where-Object { $_.Directory.Name -eq 'x64' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $compiler) { throw 'Windows SDK shader compiler (fxc.exe) was not found.' }
+          "GPUI_FXC_PATH=$($compiler.FullName)" >> $env:GITHUB_ENV
+          Write-Host "Using shader compiler: $($compiler.FullName)"
+
+      - name: Build release executable
+        run: cargo +stable build --release --locked --target x86_64-pc-windows-msvc --bin max-learning
+
+      - name: Prepare download
+        run: |
+          $binary = 'target\x86_64-pc-windows-msvc\release\max-learning.exe'
+          if (-not (Test-Path $binary)) { throw "Build output is missing: $binary" }
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item $binary 'dist\max-learning.exe'
+          $hash = (Get-FileHash 'dist\max-learning.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  max-learning.exe" | Set-Content 'dist\SHA256SUMS.txt' -Encoding utf8
+
+      - name: Upload Windows executable
+        id: artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: max-learning-windows-x64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      - name: Add download link to build summary
+        env:
+          ARTIFACT_URL: ${{ steps.artifact.outputs.artifact-url }}
+        run: |
+          @"
+          ## Windows x64 build
+          [Download max-learning-windows-x64]($env:ARTIFACT_URL)
+
+          Extract the ZIP and run **max-learning.exe** on Windows.
+          SHA256SUMS.txt contains the executable checksum.
+
+          Built from commit: $env:GITHUB_SHA
+          "@ >> $env:GITHUB_STEP_SUMMARY

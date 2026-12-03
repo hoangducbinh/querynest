@@ -20,6 +20,27 @@ cargo test --lib
 cargo build --release
 ```
 
+## Windows builds
+
+The [Build Windows workflow](.github/workflows/build-windows.yml) builds a release
+executable for Windows x64 using MSVC on `windows-2022`. It runs on pushes and
+pull requests to `desktop/gpui` or `main`, version tags (`v*`), and manual dispatch.
+The runner locates the Windows SDK shader compiler required by GPUI automatically.
+
+To download a build:
+
+1. Push the workflow and source changes to GitHub.
+2. Open **Actions → Build Windows** and select a successful run. To build manually,
+   choose **Run workflow** and select the branch (the workflow must first exist on
+   the repository's default branch).
+3. Download **max-learning-windows-x64** under **Artifacts**, or use the download
+   link in the run summary. Sign in to GitHub to download the artifact.
+4. Extract the ZIP and run `max-learning.exe` on Windows. `SHA256SUMS.txt` contains
+   the executable's SHA-256 checksum. Artifacts are retained for 30 days.
+
+This produces an executable, not an installer. The workflow builds the application;
+it does not run GUI tests or database integration tests on Windows.
+
 ## Current scope
 
 - Configure, test, and connect PostgreSQL / SQL Server connections.
