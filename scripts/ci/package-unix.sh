@@ -16,6 +16,7 @@ case "$build_target" in
     app="$stage/Max Learning.app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp "$binary" "$app/Contents/MacOS/max-learning"
+    cp assets/app-icon.icns "$app/Contents/Resources/AppIcon.icns"
     version="$(cargo +stable metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "max-learning"))')"
     cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -25,6 +26,7 @@ case "$build_target" in
   <key>CFBundleExecutable</key><string>max-learning</string>
   <key>CFBundleIdentifier</key><string>com.querynest.desktop</string>
   <key>CFBundleName</key><string>Max Learning</string>
+  <key>CFBundleIconFile</key><string>AppIcon.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
