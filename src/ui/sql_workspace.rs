@@ -12,8 +12,8 @@ use gpui_component::{
     menu::{ContextMenuExt, PopupMenuItem},
 };
 
-const SQL_TAB_HEIGHT: f32 = 30.0;
-const SQL_TAB_WIDTH: f32 = 180.0;
+use super::theme::PANEL_HEADER_HEIGHT as SQL_TAB_HEIGHT;
+const SQL_TAB_WIDTH: f32 = 156.0;
 const SQL_PANE_DIVIDER_WIDTH: f32 = 8.0;
 pub(super) const SQL_PANE_MIN_RATIO: f32 = 0.2;
 const RESULTS_TAB_BAR_HEIGHT: f32 = 24.0;
@@ -209,39 +209,55 @@ impl MaxLearningApp {
                 .gap(px(12.0))
                 .bg(palette.surface)
                 .child(
-                    Icon::empty()
-                        .path("icons/file-code.svg")
-                        .size(px(32.0))
-                        .text_color(palette.muted),
+                    div()
+                        .size(px(44.0))
+                        .rounded(px(10.0))
+                        .bg(palette.accent_soft)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::empty()
+                                .path("icons/database.svg")
+                                .size(px(22.0))
+                                .text_color(palette.accent),
+                        ),
                 )
                 .child(
                     div()
-                        .text_size(px(22.0))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child("A clear space for your queries"),
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_size(px(20.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(palette.text)
+                                .child("Connect a database"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .text_color(palette.secondary)
+                                .child(
+                                    "Open a PostgreSQL or SQL Server connection to write queries.",
+                                ),
+                        ),
                 )
                 .child(
-                    div()
-                        .text_color(palette.secondary)
-                        .child("Connect a database to start exploring."),
-                )
-                .child(
-                    div()
-                        .id("empty-connect")
-                        .px(px(16.0))
-                        .py(px(8.0))
-                        .rounded(px(5.0))
-                        .bg(palette.accent)
-                        .text_color(gpui::white())
-                        .cursor_pointer()
+                    Button::new("empty-connect")
+                        .primary()
+                        .small()
+                        .h(px(32.0))
+                        .label("Add connection")
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_new_connection_dialog(
                                 crate::ui::ConnectionDialogTarget::ConnectWorkspace,
                                 window,
                                 cx,
                             );
-                        }))
-                        .child("Add connection"),
+                        })),
                 )
                 .into_any_element();
         };
@@ -556,7 +572,7 @@ impl MaxLearningApp {
                                 let menu_app = cx.weak_entity();
                                 let pinned = tab.pinned;
                                 let locked = tab.locked;
-                                let can_close = ws.sql_tabs.len() > 1
+                                let can_close = (ws.sql_tabs.len() > 1 || tab.file_path.is_some())
                                     && !pinned
                                     && !locked
                                     && (pane_tabs.len() > 1 || !running);
@@ -919,6 +935,10 @@ impl MaxLearningApp {
                     .overflow_hidden()
                     .child(if let Some(editor) = editor_entity {
                         Input::new(&editor)
+                            .when(
+                                self.preferences.theme == crate::appearance::ThemeChoice::CementGray,
+                                |input| input.highlight_theme(gpui_component::Theme::global(cx).highlight_theme.clone()),
+                            )
                             .diagnostic_summary(true)
                             .rounded_none()
                             .font_family(gpui_component::Theme::global(cx).mono_font_family.clone())
@@ -1576,29 +1596,28 @@ impl MaxLearningApp {
             .unwrap_or_else(|| "Choose a folder to browse your SQL files".into());
 
         div()
-            .id("sql-folder-sidebar")
-            .w(px(300.0))
-            .max_w(gpui::relative(0.4))
-            .h_full()
-            .flex_shrink_0()
-            .bg(palette.surface)
-            .border_l_1()
-            .border_color(palette.line)
+            .id("sql-folder-panel")
+            .flex_1()
+            .min_h_0()
             .flex().flex_col().overflow_hidden()
             .child(
-                div().h(px(42.0)).flex_shrink_0().px(px(12.0))
-                    .border_b_1().border_color(palette.line).flex().items_center().gap(px(8.0))
-                    .child(Icon::empty().path("icons/folder.svg").size(px(15.0)).text_color(palette.secondary))
-                    .child(div().flex_1().text_size(px(12.5)).font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(palette.text).child("SQL Folder"))
+                super::theme::panel_header(palette)
+                    .child(Icon::empty().path("icons/folder.svg").size(px(15.0)).text_color(palette.accent))
+                    .child(div().flex_1().child("SQL Folder"))
                     .child(Button::new("sql-files-refresh").ghost().xsmall()
                         .icon(Icon::empty().path("icons/rotate-cw.svg").size(px(13.0)))
                         .tooltip("Refresh folder")
                         .on_click(cx.listener(|app, _, _, cx| app.reload_sql_folder_entries(cx))))
-                    .child(Button::new("sql-folder-close").ghost().xsmall()
-                        .icon(Icon::empty().path("icons/close.svg").size(px(13.0)))
-                        .tooltip("Close SQL Folder")
-                        .on_click(cx.listener(|app, _, window, cx| app.close_sql_folder_panel(window, cx)))),
+                    .when(self.sql_folder_path.is_some(), |header| {
+                        header.child(Button::new("sql-folder-unload").ghost().xsmall()
+                            .icon(Icon::empty().path("icons/folder.svg").size(px(13.0)))
+                            .tooltip("Close Folder")
+                            .on_click(cx.listener(|app, _, window, cx| app.close_sql_folder(window, cx))))
+                    })
+                    .child(Button::new("sql-files-open-file").ghost().xsmall()
+                        .icon(Icon::empty().path("icons/file-code.svg").size(px(13.0)))
+                        .tooltip(self.task_shortcut_tooltip(super::task_shortcuts::TaskAction::OpenFile, "Open File…"))
+                        .on_click(cx.listener(|app, _, window, cx| app.choose_sql_file(window, cx)))),
             )
             .child(div().px(px(10.0)).pt(px(10.0)).pb(px(8.0)).flex().items_center().gap(px(6.0))
                 .child(Button::new("sql-files-choose-folder").ghost().small()
@@ -1618,7 +1637,7 @@ impl MaxLearningApp {
                             );
                         })))
                 }))
-            .child(div().px(px(10.0)).pb(px(10.0)).child(
+            .when(self.sql_folder_path.is_some(), |panel| panel.child(div().px(px(10.0)).pb(px(10.0)).child(
                 super::theme::text_field(&self.sql_folder_search).cleanable(true).shadow_none()
                     .prefix(Icon::empty().path("icons/search.svg").size(px(13.0)).text_color(palette.muted)),
             ))
@@ -1635,7 +1654,7 @@ impl MaxLearningApp {
                                 .font_weight(gpui::FontWeight::MEDIUM).text_color(palette.text).child(folder_label)))
                         .child(div().truncate().text_size(px(10.0)).text_color(palette.muted).child(location)),
                     std::path::PathBuf::new(), palette, cx,
-                )))
+                ))))
             .child(if rows.is_empty() {
                 div().flex_1().p(px(24.0)).flex().flex_col().items_center().gap(px(10.0))
                     .child(Icon::empty().path(if search.is_empty() { "icons/folder.svg" } else { "icons/search.svg" })
@@ -1643,8 +1662,7 @@ impl MaxLearningApp {
                     .child(div().text_size(px(12.0)).text_color(palette.secondary)
                         .child(if self.sql_folder_path.is_none() { "Open a SQL folder to get started" }
                             else if search.is_empty() { "No SQL files yet" } else { "No matching files" }))
-                    .child(div().text_size(px(11.0)).text_color(palette.muted)
-                        .child(if search.is_empty() { "Your .sql files and folders will appear here." } else { "Try a different file name." }))
+
                     .into_any_element()
             } else {
                 uniform_list("sql-files-tree", rows.len(), cx.processor(

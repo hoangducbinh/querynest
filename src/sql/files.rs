@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{fs, io, path::PathBuf};
 use uuid::Uuid;
 
@@ -80,6 +79,14 @@ pub fn save_sql_folder(selected: &std::path::Path) -> Result<PathBuf, String> {
     let contents = serde_json::to_vec(&folder).map_err(|e| e.to_string())?;
     atomic_write(preference, &contents)?;
     Ok(folder)
+}
+
+pub fn clear_sql_folder() -> Result<(), String> {
+    match fs::remove_file(preference_path()?) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 pub(crate) fn create_numbered_query_file(
@@ -333,69 +340,23 @@ fn sql_file_name(name: &str) -> Result<String, String> {
     })
 }
 
-// Existing autosaves retain their original paths.
-fn query_suffix(workspace_id: &str, tab_id: &str) -> String {
-    let mut hash = Sha256::new();
-    hash.update(workspace_id.len().to_le_bytes());
-    hash.update(workspace_id.as_bytes());
-    hash.update(tab_id.as_bytes());
-    format!(" - {:x}.sql", hash.finalize())
-}
-
-fn resolve_sql_file(root: &std::path::Path, relative: &std::path::Path) -> Result<PathBuf, String> {
-    if relative
-        .components()
-        .any(|part| !matches!(part, std::path::Component::Normal(_)))
-        || !relative
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("sql"))
+pub fn read_sql_file(path: &std::path::Path) -> Result<(String, String), String> {
+    if !is_sql_path(path) {
+        return Err("Choose a SQL file.".into());
+    }
+    if !fs::symlink_metadata(path)
+        .map_err(|error| error.to_string())?
+        .is_file()
     {
-        return Err("Choose a SQL file inside the SQL folder.".into());
+        return Err("The SQL path is not a regular file.".into());
     }
-    let path = root.join(relative);
-    let parent = path.parent().ok_or("Invalid SQL file path.")?;
-    if parent.canonicalize().map_err(|e| e.to_string())? != parent {
-        return Err("The SQL path is outside the SQL folder.".into());
-    }
-    Ok(path)
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OpenSqlFile {
-    pub name: String,
-    pub sql: String,
-    pub tab_id: Option<String>,
-}
-
-pub fn read_sql_file(
-    relative: PathBuf,
-    workspace_id: String,
-    tab_ids: Vec<String>,
-) -> Result<OpenSqlFile, String> {
-    let root = existing_sql_folder()?.ok_or("Choose a SQL autosave folder first")?;
-    let path = resolve_sql_file(&root, &relative)?;
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or("Invalid SQL file name")?
         .to_owned();
-    let tab_id = if relative.components().count() == 1 {
-        tab_ids
-            .into_iter()
-            .find(|id| name.ends_with(&query_suffix(&workspace_id, id)))
-    } else {
-        None
-    };
-    if !fs::symlink_metadata(&path)
-        .map_err(|e| e.to_string())?
-        .is_file()
-    {
-        return Err("The SQL path is not a regular file.".into());
-    }
-    let sql = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    Ok(OpenSqlFile { name, sql, tab_id })
+    let sql = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    Ok((name, sql))
 }
 
 #[cfg(test)]

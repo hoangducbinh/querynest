@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use gpui_component::{
-    Icon, Sizable,
+    Icon, Selectable, Sizable,
     button::{Button, ButtonVariants},
 };
 
@@ -15,14 +15,9 @@ impl MaxLearningApp {
         palette: WorkspacePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let tab = self.active_results_tab();
-        let connection = match tab {
-            Some((workspace, tab)) => self.sql_tab_connection(workspace, tab),
-            None => self.active_workspace(),
-        };
-        let panel = div()
+        div()
             .id("object-tree")
-            .w(px(284.0))
+            .w(px(264.0))
             .max_w(gpui::relative(0.36))
             .h_full()
             .flex_shrink_0()
@@ -35,15 +30,7 @@ impl MaxLearningApp {
             .border_r_1()
             .border_color(palette.line)
             .child(
-                div()
-                    .h(px(42.0))
-                    .flex_shrink_0()
-                    .px(px(12.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .border_b_1()
-                    .border_color(palette.subtle_line)
+                super::theme::panel_header(palette)
                     .child(
                         Icon::empty()
                             .path("icons/catalog-table.svg")
@@ -67,7 +54,47 @@ impl MaxLearningApp {
                                 cx.notify();
                             })),
                     ),
-            );
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(4.0))
+                    .p(px(6.0))
+                    .border_b_1()
+                    .border_color(palette.line)
+                    .children([("Database Objects", false), ("SQL Files", true)].map(
+                        |(label, show_sql_files)| {
+                            Button::new(label)
+                                .ghost()
+                                .small()
+                                .flex_1()
+                                .label(label)
+                                .selected(self.explorer_show_sql_files == show_sql_files)
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.explorer_show_sql_files = show_sql_files;
+                                    cx.notify();
+                                }))
+                        },
+                    )),
+            )
+            .child(if self.explorer_show_sql_files {
+                self.render_sql_files_panel(palette, cx).into_any_element()
+            } else {
+                self.render_database_objects(palette, cx).into_any_element()
+            })
+    }
+
+    fn render_database_objects(
+        &self,
+        palette: WorkspacePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let tab = self.active_results_tab();
+        let connection = match tab {
+            Some((workspace, tab)) => self.sql_tab_connection(workspace, tab),
+            None => self.active_workspace(),
+        };
+        let panel = div().flex_1().min_h_0().flex().flex_col().overflow_hidden();
         let empty_state = |message: &'static str| {
             div()
                 .p(px(24.0))
@@ -103,7 +130,7 @@ impl MaxLearningApp {
                 .border_color(palette.subtle_line)
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
+                .gap(px(3.0))
                 .child(
                     div()
                         .flex()
@@ -151,7 +178,7 @@ impl MaxLearningApp {
             let open = self.explorer_expanded.contains(&key);
             let row = div()
                 .id(SharedString::from(key.clone()))
-                .h(px(32.0))
+                .h(px(28.0))
                 .rounded(px(6.0))
                 .pl(px(6.0 + depth))
                 .pr(px(8.0))

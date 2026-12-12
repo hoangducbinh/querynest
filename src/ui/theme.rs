@@ -15,6 +15,24 @@ pub(crate) fn register_fonts(cx: &mut App) {
     let _ = cx;
 }
 
+pub(super) const PANEL_HEADER_HEIGHT: f32 = 34.0;
+
+pub(super) fn panel_header(palette: WorkspacePalette) -> Div {
+    div()
+        .h(px(PANEL_HEADER_HEIGHT))
+        .flex_shrink_0()
+        .px(px(10.0))
+        .bg(palette.header)
+        .border_b_1()
+        .border_color(palette.line)
+        .flex()
+        .items_center()
+        .gap(px(7.0))
+        .text_size(px(12.0))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(palette.text)
+}
+
 pub(super) const CONTROL_RADIUS: Pixels = px(7.0);
 pub(super) const MODAL_RADIUS: Pixels = px(12.0);
 pub(super) const MODAL_SCRIM: u32 = 0x0f172a5c;
@@ -204,8 +222,14 @@ pub(super) fn appearance_highlight_theme(
     choice: crate::appearance::ThemeChoice,
 ) -> std::sync::Arc<gpui_component::highlighter::HighlightTheme> {
     use crate::appearance::{contrast, mix, parse_color};
+    use crate::appearance::ThemeChoice::*;
     use gpui_component::highlighter::HighlightTheme;
     let appearance = &choice.appearance();
+    let code_appearance = if choice == CementGray {
+        &DarkPlus.appearance()
+    } else {
+        appearance
+    };
     let mut theme = if choice.is_light() {
         HighlightTheme::default_light()
     } else {
@@ -213,11 +237,11 @@ pub(super) fn appearance_highlight_theme(
     };
     let style = &mut std::sync::Arc::make_mut(&mut theme).style;
     let palette = WorkspacePalette::from_appearance(appearance);
-    let background = parse_color(&appearance.surface).unwrap_or(0x23262c);
-    let foreground = parse_color(&appearance.text).unwrap_or(0xdce1e9);
+    let background = parse_color(&code_appearance.surface).unwrap_or(0x23262c);
+    let foreground = parse_color(&code_appearance.text).unwrap_or(0xdce1e9);
     style.editor_background = Some(palette.surface.into());
     style.editor_active_line = Some(palette.hover.into());
-    style.editor_foreground = Some(palette.text.into());
+    style.editor_foreground = Some(rgb(foreground).into());
     style.editor_line_number = Some(palette.muted.into());
     style.editor_active_line_number = Some(palette.secondary.into());
     let color = |base| {
@@ -232,14 +256,13 @@ pub(super) fn appearance_highlight_theme(
     };
     style.syntax = Default::default();
     let syntax = &mut style.syntax;
-    use crate::appearance::ThemeChoice::*;
     let [keyword, string, function] = match choice {
         Dracula => [0xff79c6, 0xf1fa8c, 0x50fa7b],
         Monokai => [0xf92672, 0xe6db74, 0xa6e22e],
         LightPlus => [0x0000ff, 0xa31515, 0x795e26],
         GithubLight => [0xcf222e, 0x0a3069, 0x8250df],
         SolarizedLight => [0x596900, 0x14756e, 0x176b94],
-        DarkPlus => [0x569cd6, 0xce9178, 0xdcdcaa],
+        DarkPlus | CementGray => [0x569cd6, 0xce9178, 0xdcdcaa],
     };
     syntax.keyword = color(keyword);
     syntax.boolean = syntax.keyword;

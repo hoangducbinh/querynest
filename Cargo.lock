@@ -3595,13 +3595,13 @@ dependencies = [
  "ropey",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "sqlparser",
  "sqlx",
  "tiberius",
  "tokio",
  "tokio-util",
  "tree-sitter-sequel",
+ "unicode-normalization",
  "uuid",
 ]
 

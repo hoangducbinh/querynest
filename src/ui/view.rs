@@ -111,8 +111,9 @@ impl Render for MaxLearningApp {
                 }),
             )
             .on_action(cx.listener(|this, _: &RunSql, window, cx| {
-                if this.shortcut_dialog.is_some()
+                if this.settings_page.is_some()
                     || this.excel_import.is_some()
+                    || this.result_copy.is_some()
                     || this.go_to_line.is_some()
                     || this.rename_sql_tab.is_some()
                     || this.sql_folder_name_dialog.is_some()
@@ -125,6 +126,18 @@ impl Render for MaxLearningApp {
                 this.run_active_sql_query(window, cx);
             }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.result_copy.is_some() {
+                    match event.keystroke.key.as_str() {
+                        "escape" => this.dismiss_result_copy(window, cx),
+                        "enter" if !event.keystroke.modifiers.modified() => {
+                            this.copy_result_sql(window, cx)
+                        }
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    return;
+                }
                 if this.excel_import.is_some() {
                     if event.keystroke.key == "escape" {
                         this.excel_import = None;
@@ -190,6 +203,20 @@ impl Render for MaxLearningApp {
                     }
                     return;
                 }
+                if this.settings_page.is_some() {
+                    let handled = if event.keystroke.key == "escape" {
+                        this.close_settings(window, cx);
+                        true
+                    } else {
+                        this.settings_page == Some(super::settings::SettingsPage::Workspace)
+                            && this.handle_workspace_switch_shortcut(event, window, cx)
+                    };
+                    if handled {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                    }
+                    return;
+                }
                 let key = event.keystroke.key.as_str();
                 let modifiers = &event.keystroke.modifiers;
                 if this.handle_task_shortcut(event, window, cx)
@@ -230,16 +257,15 @@ impl Render for MaxLearningApp {
                     .when(self.connection_info_open, |el| {
                         el.child(self.render_connection_info(palette))
                     })
-                    .child(self.render_sql_workspace(palette, window, cx))
-                    .when(self.sql_files_open, |el| {
-                        el.child(self.render_sql_files_panel(palette, cx))
-                    }),
+                    .child(self.render_sql_workspace(palette, window, cx)),
             )
             .child(self.render_task_bar(palette, cx))
-            .when(
-                self.snippet_dialog.open || self.shortcut_dialog.is_some(),
-                |el| el.child(self.render_input_settings(palette, cx)),
-            )
+            .when_some(self.settings_page, |el, page| {
+                el.child(self.render_settings(page, palette, cx))
+            })
+            .when_some(self.result_copy.as_ref(), |el, dialog| {
+                el.child(self.render_result_copy(dialog, palette, cx))
+            })
             .when(self.excel_import.is_some(), |el| {
                 el.child(self.render_excel_import(palette, cx))
             })

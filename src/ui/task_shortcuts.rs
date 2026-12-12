@@ -17,21 +17,31 @@ pub(super) enum TaskAction {
     NewTab,
     ReopenTab,
     Connection,
+    Explorer,
+    ConnectionDetails,
     Split,
     Results,
     Files,
+    OpenFile,
+    OpenFolder,
+    CloseFolder,
     Snippets,
     Shortcuts,
 }
 
 impl TaskAction {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 13] = [
         Self::NewTab,
         Self::ReopenTab,
         Self::Connection,
+        Self::Explorer,
+        Self::ConnectionDetails,
         Self::Split,
         Self::Results,
         Self::Files,
+        Self::OpenFile,
+        Self::OpenFolder,
+        Self::CloseFolder,
         Self::Snippets,
         Self::Shortcuts,
     ];
@@ -41,54 +51,58 @@ impl TaskAction {
             Self::NewTab => "new-sql-tab",
             Self::ReopenTab => "reopen-sql-tab",
             Self::Connection => "connection",
+            Self::Explorer => "object-explorer",
+            Self::ConnectionDetails => "connection-details",
             Self::Split => "split",
             Self::Results => "results",
             Self::Files => "files",
+            Self::OpenFile => "open-sql-file",
+            Self::OpenFolder => "open-sql-folder",
+            Self::CloseFolder => "close-sql-folder",
             Self::Snippets => "snippets",
             Self::Shortcuts => "shortcuts",
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::NewTab => "New SQL Tab",
             Self::ReopenTab => "Reopen Closed SQL Tab",
             Self::Connection => "Connection settings",
+            Self::Explorer => "Show or hide Object Explorer",
+            Self::ConnectionDetails => "Show or hide Connection details",
             Self::Split => "Split or merge SQL panes",
             Self::Results => "Show or hide Results",
-            Self::Files => "Open SQL Folder",
+            Self::Files => "Toggle sidebar visibility",
+            Self::OpenFile => "Open File…",
+            Self::OpenFolder => "Open Folder…",
+            Self::CloseFolder => "Close Folder",
             Self::Snippets => "SQL snippets",
             Self::Shortcuts => "Keyboard shortcuts",
         }
     }
 
     fn default_binding(self) -> &'static str {
-        let bindings = if cfg!(target_os = "macos") {
-            [
-                "cmd-n",
-                "cmd-shift-t",
-                "alt-cmd-2",
-                "alt-cmd-3",
-                "cmd-j",
-                "cmd-o",
-                "alt-cmd-6",
-                "alt-cmd-8",
-                "alt-cmd-9",
-            ]
-        } else {
-            [
-                "ctrl-n",
-                "ctrl-shift-t",
-                "ctrl-alt-2",
-                "ctrl-alt-3",
-                "ctrl-j",
-                "ctrl-o",
-                "ctrl-alt-6",
-                "ctrl-alt-8",
-                "ctrl-alt-9",
-            ]
+        let (macos, other) = match self {
+            Self::NewTab => ("cmd-n", "ctrl-n"),
+            Self::ReopenTab => ("cmd-shift-t", "ctrl-shift-t"),
+            Self::Connection => ("alt-cmd-2", "ctrl-alt-2"),
+            Self::Explorer => ("cmd-shift-e", "ctrl-shift-e"),
+            Self::ConnectionDetails => ("alt-cmd-4", "ctrl-alt-4"),
+            Self::Split => (r"cmd-\", r"ctrl-\"),
+            Self::Results => ("cmd-j", "ctrl-j"),
+            Self::Files => ("cmd-b", "ctrl-b"),
+            Self::OpenFile => ("cmd-o", "ctrl-o"),
+            Self::OpenFolder => ("", "ctrl-k ctrl-o"),
+            Self::CloseFolder => ("cmd-k f", "ctrl-k f"),
+            Self::Snippets => ("alt-cmd-6", "ctrl-alt-6"),
+            Self::Shortcuts => ("alt-cmd-8", "ctrl-alt-8"),
         };
-        bindings[self as usize]
+        if cfg!(target_os = "macos") {
+            macos
+        } else {
+            other
+        }
     }
 }
 
@@ -132,6 +146,11 @@ impl MaxLearningApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.settings_page == Some(super::settings::SettingsPage::Workspace)
+            && matches!(action, TaskAction::Split)
+        {
+            self.close_settings(window, cx);
+        }
         match action {
             TaskAction::NewTab => {
                 if let Some(id) = self.active_workspace_id.clone() {
@@ -140,9 +159,25 @@ impl MaxLearningApp {
             }
             TaskAction::ReopenTab => self.reopen_closed_sql_tab(window, cx),
             TaskAction::Connection => self.open_active_connection_settings(window, cx),
+            TaskAction::Explorer | TaskAction::Files => {
+                self.explorer_open = !self.explorer_open;
+                if self.explorer_open {
+                    self.connection_info_open = false;
+                }
+                cx.notify();
+            }
+            TaskAction::ConnectionDetails => {
+                self.connection_info_open = !self.connection_info_open;
+                if self.connection_info_open {
+                    self.explorer_open = false;
+                }
+                cx.notify();
+            }
             TaskAction::Split => self.toggle_split_sql_editor(window, cx),
             TaskAction::Results => self.toggle_active_results(cx),
-            TaskAction::Files => self.open_sql_folder_panel(window, cx),
+            TaskAction::OpenFile => self.choose_sql_file(window, cx),
+            TaskAction::OpenFolder => self.choose_and_load_sql_folder(window, cx),
+            TaskAction::CloseFolder => self.close_sql_folder(window, cx),
             TaskAction::Snippets => self.open_snippet_settings(window, cx),
             TaskAction::Shortcuts => {
                 if self.shortcut_dialog.is_some() {
@@ -163,6 +198,7 @@ impl MaxLearningApp {
                     }
                 });
                 filter.update(cx, |input, cx| input.focus(window, cx));
+                self.settings_page = Some(super::settings::SettingsPage::Shortcuts);
                 self.shortcut_dialog = Some(ShortcutDialog {
                     focus,
                     previous_focus,
@@ -176,21 +212,23 @@ impl MaxLearningApp {
         }
     }
 
-    pub(super) fn handle_task_shortcut(
+    pub(super) fn handle_workspace_switch_shortcut(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let modifiers = &event.keystroke.modifiers;
-        if !(modifiers.control || modifiers.platform || modifiers.alt) {
-            return false;
-        }
+        self.task_chord = None;
         let key = event.keystroke.unparse();
-        let Some(action) = TaskAction::ALL
-            .into_iter()
-            .find(|&action| self.task_binding(action) == key)
-        else {
+        let Some(action) = [
+            TaskAction::Explorer,
+            TaskAction::ConnectionDetails,
+            TaskAction::Files,
+            TaskAction::Results,
+            TaskAction::Split,
+        ]
+        .into_iter()
+        .find(|&action| !key.is_empty() && self.task_binding(action) == key) else {
             return false;
         };
         if !event.is_held {
@@ -199,7 +237,67 @@ impl MaxLearningApp {
         true
     }
 
+    pub(super) fn handle_task_shortcut(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = event.keystroke.unparse();
+        let prefix = if cfg!(target_os = "macos") {
+            "cmd-k"
+        } else {
+            "ctrl-k"
+        };
+        if self
+            .task_chord
+            .take()
+            .is_some_and(|start| start.elapsed().as_secs() < 5)
+        {
+            if key == prefix {
+                self.task_chord = Some(std::time::Instant::now());
+            } else if !event.is_held {
+                let chord = format!("{prefix} {key}");
+                if let Some(action) = TaskAction::ALL
+                    .into_iter()
+                    .find(|&action| self.task_binding(action) == chord)
+                {
+                    self.run_task_action(action, window, cx);
+                }
+            }
+            return true;
+        }
+        if key == prefix
+            && TaskAction::ALL.into_iter().any(|action| {
+                self.task_binding(action)
+                    .split_once(' ')
+                    .is_some_and(|(first, _)| first == prefix)
+            })
+        {
+            if !event.is_held {
+                self.task_chord = Some(std::time::Instant::now());
+            }
+            return true;
+        }
+        let Some(action) = TaskAction::ALL
+            .into_iter()
+            .find(|&action| !key.is_empty() && self.task_binding(action) == key)
+        else {
+            return false;
+        };
+        if !event.is_held {
+            #[cfg(target_os = "macos")]
+            if action == TaskAction::OpenFile && key == "cmd-o" {
+                self.choose_sql_path(window, cx);
+                return true;
+            }
+            self.run_task_action(action, window, cx);
+        }
+        true
+    }
+
     pub(super) fn close_shortcut_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_page = None;
         if let Some(previous) = self
             .shortcut_dialog
             .take()
@@ -306,7 +404,10 @@ impl MaxLearningApp {
     }
 
     fn reset_task_binding(&mut self, action: TaskAction, cx: &mut Context<Self>) {
-        if let Some(error) = self.binding_conflict(action, action.default_binding()) {
+        let default = action.default_binding();
+        if !default.is_empty()
+            && let Some(error) = self.binding_conflict(action, default)
+        {
             if let Some(dialog) = &mut self.shortcut_dialog {
                 dialog.error = Some(error);
             }
@@ -353,8 +454,8 @@ impl MaxLearningApp {
                     .justify_between()
                     .text_size(px(10.5))
                     .text_color(palette.muted)
-                    .child(format!("COMMANDS · {}", actions.len()))
-                    .child(div().w(px(200.0)).child("KEYBOARD SHORTCUT")),
+                    .child(format!("Commands ({})", actions.len()))
+                    .child(div().w(px(200.0)).child("Shortcut")),
             )
             .child(
                 div()
@@ -381,14 +482,14 @@ impl MaxLearningApp {
                         let row = div()
                             .id("shortcut-row")
                             .flex()
-                            .h(px(42.0))
+                            .h(px(36.0))
                             .cursor_pointer()
                             .items_center()
                             .justify_between()
                             .gap(px(6.0))
                             .px(px(12.0))
                             .text_size(px(12.5))
-                            .when(editing, |row| row.bg(palette.header))
+                            .when(editing, |row| row.bg(palette.accent_soft))
                             .hover(|row| row.bg(palette.hover))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.record_task_shortcut(action, window, cx);
@@ -526,7 +627,8 @@ fn reserved_shortcut(keystroke: &gpui::Keystroke) -> bool {
     let key = keystroke.key.as_str();
     key == "f5"
         || (modifiers.platform || modifiers.control)
-            && (matches!(key, "enter" | "k" | "q" | "w" | "/")
+            && (matches!(key, "enter" | "k" | "q" | "/")
+                || !modifiers.alt && !modifiers.shift && key == "w"
                 || !modifiers.alt && !modifiers.shift && matches!(key, "f" | "g" | "h")
                 || !modifiers.alt && matches!(key, "a" | "c" | "v" | "x" | "y" | "z"))
 }
@@ -558,7 +660,11 @@ fn display_binding(binding: &str) -> String {
     if binding.is_empty() {
         return "Unassigned".into();
     }
-    split_binding_caps(binding).join("+")
+    binding
+        .split_whitespace()
+        .map(|stroke| split_binding_caps(stroke).join("+"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]
@@ -570,14 +676,23 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for action in TaskAction::ALL {
             let binding = action.default_binding();
-            let key = gpui::Keystroke::parse(binding).unwrap();
+            if binding.is_empty() {
+                continue;
+            }
             assert!(seen.insert(binding));
-            assert_eq!(key.unparse(), binding);
-            assert!(!reserved_shortcut(&key));
+            for stroke in binding.split_whitespace() {
+                let key = gpui::Keystroke::parse(stroke).unwrap();
+                assert_eq!(key.unparse(), stroke);
+                if !binding.contains(' ') {
+                    assert!(!reserved_shortcut(&key));
+                }
+            }
         }
         assert!(reserved_shortcut(
             &gpui::Keystroke::parse("ctrl-c").unwrap()
         ));
         assert_eq!(display_binding("ctrl--"), "Ctrl+-");
+        assert_eq!(display_binding("cmd-k f"), "Cmd+K F");
+        assert_eq!(display_binding("ctrl-k ctrl-o"), "Ctrl+K Ctrl+O");
     }
 }

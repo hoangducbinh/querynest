@@ -167,12 +167,9 @@ pub fn load_connections() -> Vec<ConnectionProfile> {
     serde_json::from_slice(&bytes).unwrap_or_default()
 }
 
-pub fn save_connections(profiles: &[ConnectionProfile]) {
-    if let Ok(path) = storage_file("connections.json") {
-        if let Ok(bytes) = serde_json::to_vec_pretty(profiles) {
-            let _ = atomic_write(path, &bytes);
-        }
-    }
+pub fn save_connections(profiles: &[ConnectionProfile]) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(profiles).map_err(|error| error.to_string())?;
+    atomic_write(storage_file("connections.json")?, &bytes)
 }
 
 pub fn load_workspaces() -> PersistedWorkspaces {
@@ -214,6 +211,7 @@ pub fn load_workspaces() -> PersistedWorkspaces {
 }
 
 enum WorkspaceWrite {
+    OpenFile { path: String, sql: String },
     Save(PersistedWorkspaces),
     Flush(std::sync::mpsc::Sender<Result<(), String>>),
 }
@@ -236,6 +234,9 @@ impl WorkspaceWriter {
                 .collect();
             for command in rx {
                 match command {
+                    WorkspaceWrite::OpenFile { path, sql } => {
+                        synced_files.insert(path, sql);
+                    }
                     WorkspaceWrite::Save(mut payload) => {
                         for ws in &mut payload.workspaces {
                             ws.source.session_id = None;
@@ -307,6 +308,15 @@ pub fn save_workspaces(workspaces: &[WorkspaceDefinition], active_workspace_id: 
         writer.save(PersistedWorkspaces {
             workspaces: workspaces.to_vec(),
             active_workspace_id: active_workspace_id.map(str::to_owned),
+        });
+    }
+}
+
+pub(crate) fn register_open_sql_file(path: &str, sql: &str) {
+    if let Some(writer) = workspace_writer() {
+        let _ = writer.0.send(WorkspaceWrite::OpenFile {
+            path: path.to_owned(),
+            sql: sql.to_owned(),
         });
     }
 }
@@ -457,6 +467,37 @@ mod tests {
             serde_json::from_slice(&serde_json::to_vec(&preferences).unwrap()).unwrap();
         assert_eq!(restored.appearance, Default::default());
         assert_eq!(restored.editor_font_size, 17.0);
+    }
+
+    #[test]
+    fn opening_an_external_sql_file_registers_its_contents_before_the_first_edit() {
+        let dir = std::env::temp_dir().join(format!("gpui-open-{}", Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let file = dir.join("Standalone.SQL");
+        fs::write(&file, "SELECT 1;").unwrap();
+
+        let (name, sql) = crate::sql::files::read_sql_file(&file).unwrap();
+        let writer = WorkspaceWriter::new(dir.join("workspaces.json"));
+        let mut workspace = create_workspace_from_config("QA".into(), RemoteConfig::default(), None);
+        let path = file.to_str().unwrap().to_owned();
+        writer
+            .0
+            .send(WorkspaceWrite::OpenFile {
+                path: path.clone(),
+                sql,
+            })
+            .unwrap();
+        workspace.sql_tabs[0].name = name;
+        workspace.sql_tabs[0].file_path = Some(path);
+        workspace.sql_tabs[0].sql = "SELECT 2;".into();
+        writer.save(PersistedWorkspaces {
+            active_workspace_id: Some(workspace.id.clone()),
+            workspaces: vec![workspace],
+        });
+        writer.flush().unwrap();
+        assert_eq!(fs::read_to_string(file).unwrap(), "SELECT 2;");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

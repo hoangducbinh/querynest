@@ -7,11 +7,13 @@ impl MaxLearningApp {
         if self.shortcut_dialog.is_some() {
             self.close_shortcut_dialog(window, cx);
         }
+        self.settings_page = Some(super::settings::SettingsPage::Snippets);
         self.snippet_dialog.open = true;
         self.snippets_changed(window, cx);
     }
 
     pub(super) fn close_snippet_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_page = None;
         self.snippet_dialog.open = false;
         self.focus_active_sql_editor(window, cx);
         cx.notify();

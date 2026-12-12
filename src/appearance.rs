@@ -38,6 +38,7 @@ pub enum ThemeChoice {
     SolarizedLight,
     Dracula,
     Monokai,
+    CementGray,
     #[default]
     #[serde(other)]
     DarkPlus,
@@ -61,6 +62,7 @@ impl ThemeChoice {
             SolarizedLight => ["#EEE8D5", "#FDF6E3", "#475B62", "#176B94"],
             Dracula => ["#21222C", "#282A36", "#F8F8F2", "#BD93F9"],
             Monokai => ["#20211C", "#272822", "#F8F8F2", "#A6E22E"],
+            CementGray => ["#494A47", "#3B3C39", "#F0EFEB", "#B7C9D3"],
         };
         preset.background = colors[0].into();
         preset.surface = colors[1].into();
@@ -69,13 +71,14 @@ impl ThemeChoice {
         preset
     }
 
-    pub const OPTIONS: [(Self, &'static str); 6] = [
+    pub const OPTIONS: [(Self, &'static str); 7] = [
         (Self::DarkPlus, "VS Code Dark+"),
         (Self::Dracula, "Dracula"),
         (Self::Monokai, "Monokai"),
         (Self::LightPlus, "VS Code Light+"),
         (Self::GithubLight, "GitHub Light"),
         (Self::SolarizedLight, "Solarized Light"),
+        (Self::CementGray, "Cement Gray"),
     ];
 }
 
@@ -148,6 +151,8 @@ mod tests {
     fn defaults_presets_and_partial_saved_settings_are_valid() {
         for (choice, _) in ThemeChoice::OPTIONS {
             choice.appearance().validate().unwrap();
+            let saved = serde_json::to_string(&choice).unwrap();
+            assert_eq!(serde_json::from_str::<ThemeChoice>(&saved).unwrap(), choice);
         }
         let partial: Appearance = serde_json::from_str(r##"{"accent":"#96A8C4"}"##).unwrap();
         assert_eq!(partial.surface, Appearance::default().surface);

@@ -14,27 +14,7 @@ pub fn split_sql_statements(engine: DbEngine, sql: &str) -> Vec<String> {
         return Vec::new();
     }
     match engine {
-        DbEngine::Mssql => {
-            let mut batches = Vec::new();
-            let mut current = Vec::new();
-            for line in sql.lines() {
-                let check = line.trim();
-                if check.eq_ignore_ascii_case("GO") {
-                    let joined = current.join("\n").trim().to_string();
-                    if !joined.is_empty() {
-                        batches.push(joined);
-                    }
-                    current.clear();
-                } else {
-                    current.push(line);
-                }
-            }
-            let joined = current.join("\n").trim().to_string();
-            if !joined.is_empty() {
-                batches.push(joined);
-            }
-            batches
-        }
+        DbEngine::Mssql => split_mssql_batches(sql),
         DbEngine::Postgres => {
             // Split top-level semicolons respecting quotes, dollar quotes, and comments
             let mut statements = Vec::new();
@@ -187,6 +167,59 @@ pub fn split_sql_statements(engine: DbEngine, sql: &str) -> Vec<String> {
     }
 }
 
+pub(crate) fn is_mssql_batch_separator(line: &str) -> bool {
+    let code = line.split_once("--").map_or(line, |(before, _)| before);
+    code.trim().eq_ignore_ascii_case("GO")
+}
+
+fn split_mssql_batches(sql: &str) -> Vec<String> {
+    let mut batches = Vec::new();
+    let mut batch_start = 0;
+    let mut offset = 0;
+    let mut closing_quote = None;
+    let mut comment_depth = 0usize;
+
+    for line in sql.split_inclusive('\n') {
+        if closing_quote.is_none() && comment_depth == 0 && is_mssql_batch_separator(line) {
+            let batch = sql[batch_start..offset].trim();
+            if !batch.is_empty() {
+                batches.push(batch.to_owned());
+            }
+            offset += line.len();
+            batch_start = offset;
+            continue;
+        }
+
+        let mut bytes = line.bytes().peekable();
+        while let Some(byte) = bytes.next() {
+            if let Some(end) = closing_quote {
+                if byte == end && bytes.next_if_eq(&end).is_none() {
+                    closing_quote = None;
+                }
+            } else if byte == b'/' && bytes.next_if_eq(&b'*').is_some() {
+                comment_depth += 1;
+            } else if comment_depth > 0 {
+                if byte == b'*' && bytes.next_if_eq(&b'/').is_some() {
+                    comment_depth -= 1;
+                }
+            } else {
+                match byte {
+                    b'-' if bytes.peek() == Some(&b'-') => break,
+                    b'\'' | b'"' => closing_quote = Some(byte),
+                    b'[' => closing_quote = Some(b']'),
+                    _ => {}
+                }
+            }
+        }
+        offset += line.len();
+    }
+    let last = sql[batch_start..].trim();
+    if !last.is_empty() {
+        batches.push(last.to_owned());
+    }
+    batches
+}
+
 pub fn sql_may_change_schema(sql: &str) -> bool {
     let upper = sql.to_uppercase();
     ["CREATE ", "ALTER ", "DROP ", "TRUNCATE ", "RENAME "]
@@ -215,6 +248,16 @@ pub fn format_cell_raw(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mssql_go_only_ends_batches_outside_literals_identifiers_and_comments() {
+        let first = "SELECT N'Việt''\r\nGO\r\n😀', [col]]\r\nGO\r\numn], \"a\"\"\r\nGO\r\nb\";\r\n/* outer /* inner */\r\nGO\r\n*/";
+        let script = format!("GO\r\n{first}\r\n go -- next batch\r\nSELECT 2 -- '/*\r\nGO");
+        assert_eq!(
+            split_sql_statements(DbEngine::Mssql, &script),
+            [first, "SELECT 2 -- '/*"]
+        );
+    }
 
     #[test]
     fn postgres_batches_preserve_dollar_quotes_unicode_and_nested_comments() {

@@ -1005,43 +1005,16 @@ impl InputState {
         line
     }
 
-    /// Get indent string of next line.
-    ///
-    /// To get current and next line indent, to return more depth one.
-    pub(super) fn indent_of_next_line(&mut self) -> String {
-        if self.mode.is_single_line() {
-            return "".into();
-        }
-
-        let mut current_indent = String::new();
-        let mut next_indent = String::new();
-        let current_line_start_pos = self.start_of_line();
-        let next_line_start_pos = self.end_of_line();
-        for c in self.text.slice(current_line_start_pos..).chars() {
-            if !c.is_whitespace() {
-                break;
-            }
-            if c == '\n' || c == '\r' {
-                break;
-            }
-            current_indent.push(c);
-        }
-
-        for c in self.text.slice(next_line_start_pos..).chars() {
-            if !c.is_whitespace() {
-                break;
-            }
-            if c == '\n' || c == '\r' {
-                break;
-            }
-            next_indent.push(c);
-        }
-
-        if next_indent.len() > current_indent.len() {
-            return next_indent;
-        } else {
-            return current_indent;
-        }
+    /// Copy only the indentation before the insertion point. The suffix already
+    /// moves to the next line when Enter splits leading whitespace.
+    pub(super) fn indent_of_next_line(&self) -> String {
+        let insertion = self.selected_range.start;
+        let row = self.text.offset_to_point(insertion).row;
+        self.text
+            .slice(self.text.line_start_offset(row)..insertion)
+            .chars()
+            .take_while(|ch| ch.is_whitespace() && !matches!(ch, '\n' | '\r'))
+            .collect()
     }
 
     pub(super) fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
@@ -1163,7 +1136,9 @@ impl InputState {
     }
 
     pub(super) fn enter(&mut self, action: &Enter, window: &mut Window, cx: &mut Context<Self>) {
-        if self.handle_action_for_context_menu(Box::new(action.clone()), window, cx) {
+        if (!action.secondary && self.expand_abbreviation(window, cx))
+            || self.handle_action_for_context_menu(Box::new(action.clone()), window, cx)
+        {
             return;
         }
 
@@ -1206,6 +1181,15 @@ impl InputState {
             self.hide_context_menu(cx);
             cx.notify();
             return;
+        }
+
+        if let Some(ContextMenu::Completion(menu)) = &self.context_menu {
+            let visible = menu.read(cx).is_open();
+            // Cancel pending results as well so they cannot reopen a dismissed menu.
+            self.hide_context_menu(cx);
+            if visible {
+                return;
+            }
         }
 
         if self.handle_action_for_context_menu(Box::new(action.clone()), window, cx) {
@@ -2215,16 +2199,13 @@ impl EntityInputHandler for InputState {
 
         if !self.silent_replace_text
             && new_text == " "
-            && range_utf16.is_none()
-            && self.ime_marked_range.is_none()
-            && self.selected_range.is_empty()
+            && (range_utf16.is_none()
+                || self.ime_marked_range.is_some_and(|marked| {
+                    range_utf16.as_ref() == Some(&self.range_to_utf16(&marked.into()))
+                }))
+            && self.expand_abbreviation(window, cx)
         {
-            if let Some(ContextMenu::Completion(menu)) = self.context_menu.as_ref() {
-                let menu = menu.clone();
-                if menu.update(cx, |menu, cx| menu.accept_abbreviation(window, cx)) {
-                    return;
-                }
-            }
+            return;
         }
 
         self.pause_blink_cursor(cx);
@@ -2295,6 +2276,10 @@ impl EntityInputHandler for InputState {
     ) {
         if self.disabled {
             return;
+        }
+
+        if matches!(self.context_menu, Some(ContextMenu::Completion(_))) {
+            self.hide_context_menu(cx);
         }
 
         if !self.secondary_selections.is_empty() {

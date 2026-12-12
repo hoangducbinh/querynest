@@ -236,12 +236,7 @@ impl MaxLearningApp {
     }
 
     pub fn render_task_bar(&self, p: WorkspacePalette, cx: &mut Context<Self>) -> impl IntoElement {
-        let workspace = self.active_workspace();
         let active_tab = self.active_results_tab();
-        let results_open = self.active_results_open();
-        let split = workspace
-            .and_then(|ws| ws.sql_layout.as_ref())
-            .is_some_and(|layout| layout.groups.len() > 1);
 
         div()
             .id("workspace-task-bar")
@@ -284,151 +279,20 @@ impl MaxLearningApp {
                 }
             })
             .child(div().flex_1())
-            .child({
-                use crate::appearance::ThemeChoice;
-                let view = cx.weak_entity();
-                let current = self.preferences.theme;
-                let explorer_open = self.explorer_open;
-                let files_open = self.sql_files_open;
-                let has_active_tab = active_tab.is_some();
-                let connection_info_open = self.connection_info_open;
-                let has_workspace = workspace.is_some();
-                let can_import = has_workspace && self.excel_import.is_none();
+            .child(
                 Button::new("settings")
                     .ghost()
                     .xsmall()
                     .icon(icon("icons/settings.svg"))
                     .tooltip("Settings")
-                    .dropdown_menu(move |menu, window, cx| {
-                        let explorer = view.clone();
-                        let results = view.clone();
-                        let files = view.clone();
-                        let details = view.clone();
-                        let panes = view.clone();
-                        let import = view.clone();
-                        let settings = view.clone();
-                        let view = view.clone();
-                        menu.item(
-                            PopupMenuItem::new("Object Explorer")
-                                .icon(icon("icons/catalog-table.svg"))
-                                .checked(explorer_open)
-                                .on_click(move |_, _, cx| {
-                                    let _ = explorer.update(cx, |app, cx| {
-                                        app.explorer_open = !app.explorer_open;
-                                        app.connection_info_open = false;
-                                        cx.notify();
-                                    });
-                                }),
-                        )
-                        .item(
-                            PopupMenuItem::new(if results_open {
-                                "Hide results"
-                            } else {
-                                "Show results"
-                            })
-                            .icon(icon("icons/panel-bottom.svg"))
-                            .checked(results_open)
-                            .disabled(!has_active_tab)
-                            .on_click(move |_, window, cx| {
-                                let _ = results.update(cx, |app, cx| {
-                                    app.run_task_action(TaskAction::Results, window, cx);
-                                });
-                            }),
-                        )
-                        .item(
-                            PopupMenuItem::new(if files_open {
-                                "Hide SQL Folder"
-                            } else {
-                                "Open SQL Folder"
-                            })
-                            .icon(icon("icons/folder-open.svg"))
-                            .checked(files_open)
-                            .on_click(move |_, window, cx| {
-                                let _ = files.update(cx, |app, cx| {
-                                    app.run_task_action(TaskAction::Files, window, cx);
-                                });
-                            }),
-                        )
-                        .item(
-                            PopupMenuItem::new("Connection details")
-                                .icon(icon("icons/info.svg"))
-                                .checked(connection_info_open)
-                                .on_click(move |_, _, cx| {
-                                    let _ = details.update(cx, |app, cx| {
-                                        app.connection_info_open = !app.connection_info_open;
-                                        app.explorer_open = false;
-                                        cx.notify();
-                                    });
-                                }),
-                        )
-                        .item(
-                            PopupMenuItem::new(if split {
-                                "Merge SQL panes"
-                            } else {
-                                "Split SQL editor"
-                            })
-                            .icon(icon("icons/columns-2.svg"))
-                            .checked(split)
-                            .disabled(!has_workspace)
-                            .on_click(move |_, window, cx| {
-                                let _ = panes.update(cx, |app, cx| {
-                                    app.run_task_action(TaskAction::Split, window, cx);
-                                });
-                            }),
-                        )
-                        .item(
-                            PopupMenuItem::new("Import Excel → INSERT / UPDATE SQL")
-                                .icon(icon("icons/file-spreadsheet.svg"))
-                                .disabled(!can_import)
-                                .on_click(move |_, window, cx| {
-                                    let import = import.clone();
-                                    window.defer(cx, move |window, cx| {
-                                        let _ = import.update(cx, |app, cx| {
-                                            app.open_excel_import(window, cx);
-                                        });
-                                    });
-                                }),
-                        )
-                        .separator()
-                        .item(PopupMenuItem::new("Input settings").on_click(
-                            move |_, window, cx| {
-                                let _ = settings.update(cx, |app, cx| {
-                                    app.run_task_action(TaskAction::Shortcuts, window, cx)
-                                });
-                            },
-                        ))
-                        .submenu(
-                            "Theme",
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        app.open_settings_page(
+                            super::settings::SettingsPage::Workspace,
                             window,
                             cx,
-                            move |mut menu, _, _| {
-                                for (choice, label) in ThemeChoice::OPTIONS {
-                                    let view = view.clone();
-                                    menu = menu.item(
-                                        PopupMenuItem::new(label)
-                                            .checked(current == choice)
-                                            .on_click(move |_, _, cx| {
-                                                let _ = view.update(cx, |app, cx| {
-                                                    app.preferences.theme = choice;
-                                                    app.preferences.appearance =
-                                                        choice.appearance();
-                                                    crate::storage::save_preferences(
-                                                        &app.preferences,
-                                                    );
-                                                    super::theme::sync_gpui_theme(
-                                                        &app.preferences,
-                                                        cx,
-                                                    );
-                                                    cx.refresh_windows();
-                                                });
-                                            }),
-                                    );
-                                }
-                                menu
-                            },
-                        )
-                    })
-            })
+                        );
+                    })),
+            )
     }
 
     fn render_tab_connection_picker(

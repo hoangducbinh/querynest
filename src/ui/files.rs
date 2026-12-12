@@ -303,10 +303,10 @@ impl MaxLearningApp {
     }
 
     pub fn choose_and_load_sql_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.choosing_sql_folder {
+        if self.choosing_sql_path {
             return;
         }
-        self.choosing_sql_folder = true;
+        self.choosing_sql_path = true;
         let picker = sql_folder_picker(window);
         cx.spawn_in(window, async move |this, cx| {
             let selection = picker
@@ -315,20 +315,9 @@ impl MaxLearningApp {
                 .map(|folder| save_sql_folder(folder.path()))
                 .transpose();
             let _ = this.update_in(cx, |this, window, cx| {
-                this.choosing_sql_folder = false;
+                this.choosing_sql_path = false;
                 match selection {
-                    Ok(Some(folder)) => {
-                        this.sql_folder_path = Some(folder);
-                        this.sql_folder_relative.clear();
-                        this.expanded_sql_folders.clear();
-                        this.sql_folder_entries.clear();
-                        this.sql_folder_search.update(cx, |input, cx| {
-                            input.set_value("", window, cx);
-                            input.focus(window, cx);
-                        });
-                        this.sql_files_open = true;
-                        this.reload_sql_folder_entries(cx);
-                    }
+                    Ok(Some(folder)) => this.load_sql_folder(folder, window, cx),
                     Ok(None) => cx.notify(),
                     Err(error) => this.set_notification(error, cx),
                 }
@@ -338,21 +327,108 @@ impl MaxLearningApp {
         cx.notify();
     }
 
-    pub(super) fn open_sql_folder_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sql_files_open {
-            self.close_sql_folder_panel(window, cx);
-        } else if self.sql_folder_path.is_none() {
-            self.choose_and_load_sql_folder(window, cx);
-        } else {
-            self.sql_files_open = true;
-            self.sql_folder_search
-                .update(cx, |input, cx| input.focus(window, cx));
-            cx.notify();
-        }
+    fn load_sql_folder(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.sql_folder_path = Some(folder);
+        self.sql_folder_relative.clear();
+        self.expanded_sql_folders.clear();
+        self.sql_folder_entries.clear();
+        self.sql_folder_search.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        self.explorer_show_sql_files = true;
+        self.explorer_open = true;
+        self.connection_info_open = false;
+        self.reload_sql_folder_entries(cx);
     }
 
-    pub(super) fn close_sql_folder_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sql_files_open = false;
+    #[cfg(target_os = "macos")]
+    pub(super) fn choose_sql_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choosing_sql_path {
+            return;
+        }
+        self.choosing_sql_path = true;
+        let picker = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: false,
+            prompt: Some("Open".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let selection = picker
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result.map_err(|error| error.to_string()))
+                .map(|paths| paths.and_then(|paths| paths.into_iter().next()));
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.choosing_sql_path = false;
+                match selection {
+                    Ok(Some(path)) if path.is_dir() => match save_sql_folder(&path) {
+                        Ok(folder) => this.load_sql_folder(folder, window, cx),
+                        Err(error) => this.set_notification(error, cx),
+                    },
+                    Ok(Some(path)) => match path.canonicalize() {
+                        Ok(path) => this.open_sql_file(&path, window, cx),
+                        Err(error) => this.set_notification(error.to_string(), cx),
+                    },
+                    Ok(None) => {}
+                    Err(error) => this.set_notification(error, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn choose_sql_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choosing_sql_path {
+            return;
+        }
+        self.choosing_sql_path = true;
+        let mut picker = rfd::AsyncFileDialog::new()
+            .set_parent(window)
+            .set_title("Open SQL File")
+            .add_filter("SQL files", &["sql", "SQL"]);
+        if let Some(directory) = self
+            .active_results_tab()
+            .and_then(|(_, tab)| tab.file_path.as_deref())
+            .and_then(|path| std::path::Path::new(path).parent())
+            .or(self.sql_folder_path.as_deref())
+        {
+            picker = picker.set_directory(directory);
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            let selected = picker.pick_file().await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.choosing_sql_path = false;
+                if let Some(file) = selected {
+                    match file.path().canonicalize() {
+                        Ok(path) => this.open_sql_file(&path, window, cx),
+                        Err(error) => this.set_notification(error.to_string(), cx),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn close_sql_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sql_folder_path.is_none() || self.choosing_sql_path {
+            return;
+        }
+        if let Err(error) = clear_sql_folder() {
+            self.set_notification(error, cx);
+            return;
+        }
+        self.sql_folder_path = None;
+        self.sql_folder_relative.clear();
+        self.expanded_sql_folders.clear();
+        self.sql_folder_entries.clear();
+        self.sql_folder_search
+            .update(cx, |input, cx| input.set_value("", window, cx));
         self.focus_active_sql_editor(window, cx);
         cx.notify();
     }
@@ -418,43 +494,52 @@ impl MaxLearningApp {
             return;
         }
         self.sql_folder_relative = path.parent().unwrap_or(std::path::Path::new("")).to_owned();
-        let Some(ws) = self.active_workspace() else {
-            self.set_notification(
-                "Open a connection workspace to load SQL into a tab.".into(),
-                cx,
-            );
+        match managed_entry_path(&path) {
+            Ok(path) => self.open_sql_file(&path, window, cx),
+            Err(error) => self.set_notification(error, cx),
+        }
+    }
+
+    fn open_sql_file(
+        &mut self,
+        path: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(file) = path.to_str() else {
+            self.set_notification("Invalid SQL file path.".into(), cx);
             return;
         };
-        let ws_id = ws.id.clone();
-        let tab_ids: Vec<String> = ws.sql_tabs.iter().map(|t| t.id.clone()).collect();
-        let file_path = self
-            .sql_folder_path
-            .as_ref()
-            .and_then(|root| root.join(&path).to_str().map(str::to_owned));
-        if file_path
-            .as_deref()
-            .is_some_and(|file| self.activate_open_sql_file(file, window, cx))
-        {
+        if self.activate_open_sql_file(file, window, cx) {
             return;
         }
-        match read_sql_file(path, ws_id.clone(), tab_ids) {
-            Ok(opened) => {
-                self.open_sql_tab_with_content(&ws_id, opened.name, opened.sql, window, cx);
-                if let Some(ws) = self.active_workspace_mut()
-                    && let Some(tab) = ws
-                        .sql_tabs
-                        .iter_mut()
-                        .find(|tab| Some(&tab.id) == ws.active_sql_tab_id.as_ref())
-                {
-                    tab.file_path = file_path;
+        // A previously closed tab may still have a write queued.
+        let (name, sql) =
+            match crate::storage::flush_workspaces().and_then(|()| read_sql_file(path)) {
+                Ok(opened) => opened,
+                Err(error) => {
+                    self.set_notification(error, cx);
+                    return;
                 }
-                self.persist_workspaces();
-                self.focus_active_sql_editor(window, cx);
-            }
-            Err(err) => {
-                self.set_notification(err, cx);
-            }
-        }
+            };
+        let workspace_id = if let Some(workspace) = self.active_workspace() {
+            workspace.id.clone()
+        } else {
+            let mut workspace =
+                create_workspace_from_config("Local SQL".into(), RemoteConfig::default(), None);
+            workspace.sql.clear();
+            workspace.sql_tabs.clear();
+            workspace.active_sql_tab_id = None;
+            workspace.sql_layout = None;
+            let id = workspace.id.clone();
+            self.workspaces.push(workspace);
+            id
+        };
+        self.closed_sql_tabs
+            .retain(|closed| closed.tab.file_path.as_deref() != Some(file));
+        crate::storage::register_open_sql_file(file, &sql);
+        self.open_sql_tab_with_content(&workspace_id, name, sql, file.to_owned(), window, cx);
+        self.focus_active_sql_editor(window, cx);
     }
 
     pub(super) fn activate_open_sql_file(

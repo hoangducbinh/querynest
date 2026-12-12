@@ -6,7 +6,7 @@ use gpui::{
     ParentElement, Pixels, Point, Render, RenderOnce, SharedString, Styled, StyledText,
     Subscription, Window, canvas, deferred, div, prelude::FluentBuilder, px, relative, rgb,
 };
-use lsp_types::{CompletionItem, CompletionItemKind, CompletionTextEdit};
+use lsp_types::{CompletionItem, CompletionTextEdit};
 
 const MAX_MENU_WIDTH: Pixels = px(360.);
 const MAX_MENU_HEIGHT: Pixels = px(208.);
@@ -329,17 +329,14 @@ impl CompletionMenu {
             return false;
         }
 
-        if action.partial_eq(&input::IndentInline) {
-            cx.propagate();
-            self.on_action_enter(window, cx);
-            return true;
+        if action.partial_eq(&input::IndentInline)
+            || action.partial_eq(&input::Enter { secondary: false })
+        {
+            return self.on_action_enter(window, cx);
         }
 
         cx.propagate();
-        if action.partial_eq(&input::Enter { secondary: false }) {
-            self.hide(cx);
-            return false;
-        } else if action.partial_eq(&input::Escape) {
+        if action.partial_eq(&input::Escape) {
             self.on_action_escape(window, cx);
         } else if action.partial_eq(&input::MoveUp) {
             self.on_action_up(window, cx);
@@ -352,28 +349,12 @@ impl CompletionMenu {
         true
     }
 
-    /// Space expands only a fully typed abbreviation, so normal SQL spacing is preserved.
-    pub(crate) fn accept_abbreviation(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.open {
-            return false;
-        }
-        let item = self.list.read(cx).delegate().selected_item().cloned();
-        let Some(item) = item.filter(|item| {
-            item.kind == Some(CompletionItemKind::SNIPPET)
-                && item.label.eq_ignore_ascii_case(self.query.as_ref())
-        }) else {
-            self.hide(cx);
+    fn on_action_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(item) = self.list.read(cx).delegate().selected_item().cloned() else {
             return false;
         };
         self.select_item(&item, window, cx);
         true
-    }
-
-    fn on_action_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = self.list.read(cx).delegate().selected_item().cloned() else {
-            return;
-        };
-        self.select_item(&item, window, cx);
     }
 
     fn on_action_escape(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -419,9 +400,25 @@ impl CompletionMenu {
         cx: &mut Context<Self>,
     ) {
         let items = items.into();
+        let refreshing = self.open;
         self.offset = offset;
         self.open = true;
         self.list.update(cx, |this, cx| {
+            // Keep a keyboard selection while the user narrows the same prefix.
+            let previous = this.delegate();
+            let selected_ix = if refreshing && previous.selected_ix > 0
+                && self.query.starts_with(previous.query.as_ref())
+            {
+                previous.selected_item().and_then(|selected| {
+                    items.iter().position(|item| {
+                        item.label == selected.label
+                            && item.kind == selected.kind
+                            && item.detail == selected.detail
+                    })
+                }).unwrap_or(0)
+            } else {
+                0
+            };
             let longest_ix = items
                 .iter()
                 .enumerate()
@@ -433,7 +430,7 @@ impl CompletionMenu {
 
             this.delegate_mut().query = self.query.clone();
             this.delegate_mut().set_items(items);
-            this.set_selected_index(Some(IndexPath::new(0)), window, cx);
+            this.set_selected_index(Some(IndexPath::new(selected_ix)), window, cx);
             this.set_item_to_measure_index(IndexPath::new(longest_ix), window, cx);
         });
 
@@ -504,7 +501,7 @@ impl Render for CompletionMenu {
                                 .justify_between()
                                 .text_size(px(10.5))
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Space expands snippets · Tab selects"),
+                                .child("Tab / Enter accepts"),
                         )
                         .child(
                             canvas(

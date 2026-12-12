@@ -15,6 +15,7 @@ use sqlparser::{
     tokenizer::{Token, Tokenizer, Whitespace},
 };
 use std::{collections::HashSet, ops::Range as ByteRange, sync::Once};
+use unicode_normalization::UnicodeNormalization;
 
 const MAX_SUGGESTIONS: usize = 24;
 const SQL_KEYWORDS: &str = "SELECT FROM WHERE JOIN INNER LEFT RIGHT FULL CROSS OUTER ON USING     AS AND OR NOT NULL IS IN LIKE BETWEEN EXISTS CASE WHEN THEN ELSE END DISTINCT ALL     GROUP BY HAVING ORDER ASC DESC UNION INTERSECT EXCEPT WITH OVER PARTITION     INSERT INTO VALUES UPDATE SET DELETE MERGE CREATE ALTER DROP TABLE VIEW INDEX     PRIMARY KEY FOREIGN REFERENCES DEFAULT CONSTRAINT BEGIN COMMIT ROLLBACK     COUNT SUM AVG MIN MAX COALESCE NULLIF CAST ROW_NUMBER RANK DENSE_RANK";
@@ -236,6 +237,15 @@ fn identifier_char(ch: char) -> bool {
     ch.is_alphanumeric() || matches!(ch, '_' | '$' | '#' | '@')
 }
 
+fn triggers_sql_completion(edit: &str) -> bool {
+    let mut chars = edit.chars();
+    match (chars.next(), chars.next()) {
+        (None, _) => true, // Refresh after deletion.
+        (Some(ch), None) => identifier_char(ch) || matches!(ch, '.' | ' '),
+        _ => false,
+    }
+}
+
 impl CompletionProvider for SqlCompletion {
     fn completions(
         &self,
@@ -304,31 +314,25 @@ impl CompletionProvider for SqlCompletion {
                     let Some(context) = completion_context(dialect, &before, &after) else {
                         return Vec::new();
                     };
-                    let mut snippets = if app.preferences.snippets_enabled
-                        && !prefix.is_empty()
-                        && before
-                            .rsplit('\n')
-                            .next()
-                            .is_some_and(|line| line.trim().is_empty())
-                        && context.qualifier.is_none()
+                    if context.qualifier.is_none()
                         && !context.relation_position
                         && !context.on_position
+                        && (prefix.is_empty()
+                            || app.preferences.snippets_enabled
+                                && before
+                                    .rsplit('\n')
+                                    .next()
+                                    .is_some_and(|line| line.trim().is_empty())
+                                && after
+                                    .split('\n')
+                                    .next()
+                                    .is_some_and(|line| line.trim().is_empty())
+                                && matches_snippet_prefix(
+                                    &app.preferences.global_snippets,
+                                    &prefix,
+                                ))
                     {
-                        collect_snippet_items(
-                            &app.preferences.global_snippets,
-                            engine,
-                            &prefix,
-                            range,
-                        )
-                    } else {
-                        Vec::new()
-                    };
-                    if prefix.is_empty()
-                        && context.qualifier.is_none()
-                        && !context.relation_position
-                        && !context.on_position
-                    {
-                        return snippets;
+                        return Vec::new();
                     }
                     if context.on_position
                         && let Some((engine, Some(schema))) = target
@@ -339,7 +343,7 @@ impl CompletionProvider for SqlCompletion {
                             return suggestions;
                         }
                     }
-                    snippets.extend(collect_items(
+                    let mut items = collect_items(
                         target,
                         &prefix,
                         context.qualifier.as_deref(),
@@ -347,13 +351,41 @@ impl CompletionProvider for SqlCompletion {
                         &context.relations,
                         context.join_position,
                         range,
-                    ));
-                    snippets.truncate(MAX_SUGGESTIONS);
-                    snippets
+                    );
+                    items.truncate(MAX_SUGGESTIONS);
+                    items
                 })
                 .unwrap_or_default();
             Ok(CompletionResponse::Array(items))
         })
+    }
+
+    fn abbreviation_expansion(
+        &self,
+        text: &Rope,
+        offset: usize,
+        cx: &mut Context<InputState>,
+    ) -> Option<(ByteRange<usize>, String)> {
+        let app = self.app.upgrade()?;
+        let app = app.read(cx);
+        if !app.preferences.snippets_enabled {
+            return None;
+        }
+        let (workspace, tab) = app.workspaces.iter().find_map(|workspace| {
+            let tab = workspace
+                .sql_tabs
+                .iter()
+                .find(|tab| tab.id == self.tab_id)?;
+            Some((workspace, tab))
+        })?;
+        let engine = app
+            .sql_tab_connection(workspace, tab)
+            .unwrap_or(workspace)
+            .source
+            .kind;
+        let (range, snippet) =
+            exact_snippet(text, offset, &app.preferences.global_snippets, engine)?;
+        Some((range, snippet.body_for_engine(engine).to_owned()))
     }
 
     fn supports_inline_completion(&self) -> bool {
@@ -361,47 +393,101 @@ impl CompletionProvider for SqlCompletion {
     }
 
     fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut Context<InputState>) -> bool {
-        new_text.chars().count() <= 1
+        triggers_sql_completion(new_text)
     }
 }
 
-fn collect_snippet_items(
-    snippets: &[SqlSnippet],
+fn exact_snippet<'a>(
+    text: &Rope,
+    offset: usize,
+    snippets: &'a [SqlSnippet],
     engine: DbEngine,
-    prefix: &str,
-    range: Range,
-) -> Vec<CompletionItem> {
-    let mut seen = HashSet::new();
-    let mut items: Vec<_> = snippets
-        .iter()
-        .filter_map(|snippet| {
-            let abbreviation = snippet.prefix.to_ascii_lowercase();
-            if !abbreviation.starts_with(prefix)
-                || (prefix.len() < 2 && abbreviation != prefix)
-                || snippet.body.trim().is_empty()
-                || !seen.insert(abbreviation)
-            {
+) -> Option<(ByteRange<usize>, &'a SqlSnippet)> {
+    let line = text.offset_to_position(offset).line as usize;
+    let line_start = text.line_start_offset(line);
+    let before_cursor = text.slice(line_start..offset).to_string();
+    let abbreviation = before_cursor.trim_start();
+    if abbreviation.is_empty()
+        || !text
+            .slice(offset..text.line_end_offset(line))
+            .chars()
+            .all(char::is_whitespace)
+    {
+        return None;
+    }
+    let (typed, telex) = telex_snippet_prefix(abbreviation);
+    let snippet = snippets.iter().find(|snippet| {
+        !snippet.body.trim().is_empty()
+            && (snippet.prefix.eq_ignore_ascii_case(typed)
+                || telex
+                    .as_deref()
+                    .is_some_and(|telex| snippet.prefix.eq_ignore_ascii_case(telex)))
+    })?;
+    let start = offset - abbreviation.len();
+    let context_start = text.line_start_offset(line.saturating_sub(24));
+    let before = text.slice(context_start..start).to_string();
+    let dialect: &dyn Dialect = match engine {
+        DbEngine::Mssql => &MsSqlDialect {},
+        DbEngine::Postgres => &PostgreSqlDialect {},
+    };
+    let context = completion_context(dialect, &before, "")?;
+    if context.qualifier.is_some() || context.relation_position || context.on_position {
+        return None;
+    }
+    Some((start..offset, snippet))
+}
+
+fn telex_snippet_prefix(abbreviation: &str) -> (&str, Option<String>) {
+    if abbreviation.is_ascii() {
+        return (abbreviation, None);
+    }
+
+    fn recover(word: &str) -> Option<String> {
+        let mut base = String::new();
+        let mut tone = None;
+        for ch in word.nfd() {
+            let key = match ch {
+                '\u{0301}' => 's',
+                '\u{0300}' => 'f',
+                '\u{0309}' => 'r',
+                '\u{0303}' => 'x',
+                '\u{0323}' => 'j',
+                ch if ch.is_ascii_alphanumeric() || ch == '_' => {
+                    base.push(ch);
+                    continue;
+                }
+                _ => return None,
+            };
+            if tone.replace(key).is_some() {
                 return None;
             }
-            Some(CompletionItem {
-                label: snippet.prefix.clone(),
-                detail: Some(if snippet.label.eq_ignore_ascii_case(&snippet.prefix) {
-                    "SQL snippet".into()
-                } else {
-                    snippet.label.clone()
-                }),
-                kind: Some(CompletionItemKind::SNIPPET),
-                text_edit: Some(CompletionTextEdit::Edit(TextEdit {
-                    range,
-                    new_text: snippet.body_for_engine(engine).to_owned(),
-                })),
-                ..Default::default()
-            })
-        })
-        .collect();
-    items.sort_by_key(|item| !item.label.eq_ignore_ascii_case(prefix));
-    items.truncate(MAX_SUGGESTIONS);
-    items
+        }
+        base.push(tone?);
+        Some(base)
+    }
+
+    // A second typing attempt may follow the already committed Vietnamese text.
+    let suffix_start = abbreviation
+        .char_indices()
+        .rfind(|&(_, ch)| !ch.is_ascii())
+        .map_or(0, |(offset, ch)| offset + ch.len_utf8());
+    let (first, retry) = abbreviation.split_at(suffix_start);
+    if !retry.is_empty()
+        && recover(first).is_some_and(|recovered| recovered.eq_ignore_ascii_case(retry))
+    {
+        return (retry, None);
+    }
+    (abbreviation, recover(abbreviation))
+}
+
+fn matches_snippet_prefix(snippets: &[SqlSnippet], prefix: &str) -> bool {
+    let (typed, telex) = telex_snippet_prefix(prefix);
+    snippets.iter().any(|snippet| {
+        let abbreviation = snippet.prefix.to_ascii_lowercase();
+        !snippet.body.trim().is_empty()
+            && (abbreviation.starts_with(typed)
+                || telex.as_deref().is_some_and(|telex| abbreviation == telex))
+    })
 }
 
 struct Relation {
@@ -925,6 +1011,16 @@ mod tests {
     use gpui_component::highlighter::{HighlightTheme, SyntaxHighlighter};
 
     #[test]
+    fn automatic_completion_follows_identifiers_qualification_and_deletion() {
+        for edit in ["a", "ệ", "_", "@", "#", ".", " ", ""] {
+            assert!(triggers_sql_completion(edit), "{edit:?}");
+        }
+        for edit in [";", "(", ")", "'", ",", "\n", "SELECT", "a b"] {
+            assert!(!triggers_sql_completion(edit), "{edit:?}");
+        }
+    }
+
+    #[test]
     fn sql_language_highlights_select() {
         register_sql_language();
         let text = "SELECT 1;";
@@ -1123,40 +1219,60 @@ mod tests {
     }
 
     #[test]
+    fn finds_exact_snippets_after_vietnamese_telex_input() {
+        let mut snippet = crate::models::default_sql_snippets().remove(0);
+        snippet.prefix = "ij".into();
+        let snippets = [snippet];
+
+        for abbreviation in ["ij", "ị", "i\u{0323}", "ịij"] {
+            let source = format!("SELECT '😀';\n  {abbreviation}");
+            let text = Rope::from_str(&source);
+            let (range, snippet) =
+                exact_snippet(&text, source.len(), &snippets, DbEngine::Postgres).unwrap();
+            assert_eq!(&source[range], abbreviation);
+            assert_eq!(snippet.prefix, "ij");
+        }
+        for source in ["i", "SELECT ị", "-- ị", "FROM\n  ị", "/*\nị"] {
+            let text = Rope::from_str(source);
+            assert!(exact_snippet(&text, source.len(), &snippets, DbEngine::Postgres).is_none());
+        }
+        let text = Rope::from_str("ij trailing");
+        assert!(exact_snippet(&text, 2, &snippets, DbEngine::Postgres).is_none());
+    }
+
+    #[test]
     fn snippet_completion_expands_dbforge_abbreviations_and_keeps_custom_sql() {
         let defaults = crate::models::default_sql_snippets();
         let preview = defaults
             .iter()
             .find(|snippet| snippet.prefix == "ssf")
             .unwrap();
-        let replacement = |item: CompletionItem| match item.text_edit.unwrap() {
-            CompletionTextEdit::Edit(edit) => edit.new_text,
-            _ => panic!("expected snippet to replace the abbreviation"),
+        let replacement = |snippets: &[SqlSnippet], prefix: &str, engine| {
+            exact_snippet(&Rope::from_str(prefix), prefix.len(), snippets, engine)
+                .unwrap()
+                .1
+                .body_for_engine(engine)
+                .to_owned()
         };
-        let sql_server = collect_snippet_items(&defaults, DbEngine::Mssql, "ssf", Range::default());
         assert_eq!(
-            replacement(sql_server.into_iter().next().unwrap()),
+            replacement(&defaults, "ssf", DbEngine::Mssql),
             "SELECT * FROM "
         );
-        let postgres =
-            collect_snippet_items(&defaults, DbEngine::Postgres, "ssf", Range::default());
         assert_eq!(
-            replacement(postgres.into_iter().next().unwrap()),
+            replacement(&defaults, "ssf", DbEngine::Postgres),
             preview.body
         );
-
-        let add_column =
-            collect_snippet_items(&defaults, DbEngine::Mssql, "addcolumn", Range::default());
         assert_eq!(
-            replacement(add_column.into_iter().next().unwrap()),
+            replacement(&defaults, "addcolumn", DbEngine::Mssql),
             "ALTER TABLE table_name\nADD column_name varchar(100);"
         );
 
         let mut custom = preview.clone();
         custom.body = "SELECT 1;".into();
-        let items = collect_snippet_items(&[custom], DbEngine::Mssql, "ssf", Range::default());
-        assert_eq!(items.len(), 1);
-        assert_eq!(replacement(items.into_iter().next().unwrap()), "SELECT 1;");
+        assert_eq!(replacement(&[custom], "ssf", DbEngine::Mssql), "SELECT 1;");
+        assert!(matches_snippet_prefix(&defaults, "ss"));
+        assert!(matches_snippet_prefix(&defaults, "ssf"));
+        assert!(!matches_snippet_prefix(&defaults, "ssx"));
     }
 
     #[test]

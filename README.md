@@ -100,19 +100,22 @@ tests are not run by this packaging workflow.
 - Drag the vertical divider between split panes to resize them, or double-click
   it to restore equal widths. A pane closes when its last tab is closed or moved.
 - Use the Stop icon in Results to cancel a running query.
-- Use the Settings menu in the bottom bar for Object Explorer, Results, SQL Folder,
-  connection details, split editor, Excel import, input settings, and themes.
-- Cmd/Ctrl+O toggles the SQL Folder sidebar on the right. Choose a folder and search its SQL files by name.
+- Open Settings in the bottom bar. Workspace controls the side panels, results, split editor,
+  and Excel import. Use the sidebar to switch to Appearance, Keyboard shortcuts, or SQL snippets.
+- On macOS, Cmd+O opens a file or folder picker. On Windows and Linux, Ctrl+O opens a file and Ctrl+K followed by Ctrl+O opens a folder. A standalone `.sql` file can be edited without a database connection.
+- Cmd/Ctrl+Shift+E and Cmd/Ctrl+B toggle Object Explorer, which contains the **Database Objects** and **SQL Files** tabs. Cmd/Ctrl+J toggles query results, and Cmd/Ctrl+\ splits or merges the editor.
+- Press Cmd+K on macOS or Ctrl+K on Windows and Linux, then F, to close the folder and keep open editor tabs. Use the **Object Explorer** switch under **Settings → Workspace → Side panels** to toggle the sidebar.
   Expand or collapse folders in the tree. New queries create `QueryN.sql` in the
   selected folder. Drag SQL files onto any visible folder, including the root. Right-click a file or folder to
   rename or delete it. New names accept ASCII letters and digits.
 - Type a SQL snippet abbreviation on its own line (for example, `ssf`) and
-  press Space to expand the complete abbreviation (or Tab to accept a suggestion). Edit abbreviations and SQL in the Snippets
+  press Enter, Space, or Tab to expand the complete abbreviation without opening a suggestion menu. Edit abbreviations and SQL in the Snippets
   dialog. Edits apply to all SQL tabs.
+- Select cells or rows in a query result, then right-click and choose **Copy as INSERT** or **Copy as UPDATE**. Confirm the destination table and, for UPDATE, select columns that uniquely identify each row.
 - Cmd/Ctrl+F finds text in the active SQL tab, Cmd/Ctrl+H opens Find and Replace,
   and Cmd/Ctrl+G goes to a line number.
 - Cmd/Ctrl+N creates a SQL tab in the active pane. Open Keyboard shortcuts from
-  Settings → Input settings to customize it and search commands in the dialog. Double-click a command to record a new
+  Settings → Keyboard shortcuts to customize it and search commands in the dialog. Click a command to record a new
   binding, or right-click it to remove or reset the binding. Cmd/Ctrl+J toggles
   Results for the active SQL tab. Each tab
   remembers its own Results visibility and height. Changes save automatically.
@@ -122,7 +125,7 @@ tests are not run by this packaging workflow.
 
 ## Import Excel to SQL
 
-Choose **Settings → Import Excel** in the bottom bar to import `.xlsx`, `.xls`,
+Choose **Settings → Workspace → Import Excel** in the bottom bar to import `.xlsx`, `.xls`,
 `.xlsb`, or `.xlsm` into the current SQL workspace. Select a worksheet, then choose
 an existing table from the loaded catalog or enter its schema and table name.
 The first data row supplies column headers. Match source columns to destination
@@ -147,7 +150,7 @@ are 50 MB per workbook, 1,000,000 cells per sheet, and 20 MB of generated SQL.
 
 ## Appearance
 
-Open the settings gear at the right of the bottom bar and choose Theme. VS Code Dark+ is the default.
+Open Settings → Appearance and select a theme preview. VS Code Dark+ is the default.
 
 ## Responsiveness
 

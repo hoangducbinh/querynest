@@ -48,16 +48,9 @@ impl MaxLearningApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.connection_dialog.sql_tab_target = None;
-        self.connection_dialog.keep_active_workspace = false;
+        self.connection_dialog = ConnectionDialogState::new(window, cx);
         self.connection_dialog.open = true;
-        self.connection_dialog.options_open = false;
         self.connection_dialog.target = target;
-        self.connection_dialog.editing_workspace_id = None;
-        self.connection_dialog.editing_profile_id = None;
-        self.connection_dialog.error = None;
-        self.connection_dialog.notice = None;
-        self.set_dialog_engine(DbEngine::Postgres, window, cx);
         cx.notify();
     }
 
@@ -67,21 +60,16 @@ impl MaxLearningApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(ws) = self
-            .workspaces
-            .iter()
-            .find(|w| w.id == workspace_id)
-            .cloned()
-        else {
+        let Some(ws) = self.workspaces.iter().find(|w| w.id == workspace_id) else {
             return;
         };
-        let cfg = ws.source.config;
+        let cfg = ws.source.config.clone();
         self.connection_dialog.sql_tab_target = None;
         self.connection_dialog.keep_active_workspace = false;
         self.connection_dialog.open = true;
         self.connection_dialog.options_open = false;
         self.connection_dialog.target = ConnectionDialogTarget::EditWorkspace;
-        self.connection_dialog.editing_workspace_id = Some(ws.id);
+        self.connection_dialog.editing_workspace_id = Some(ws.id.clone());
         self.connection_dialog.editing_profile_id = None;
         self.connection_dialog.engine = cfg.engine;
         self.connection_dialog.auth = cfg.auth;
@@ -89,13 +77,13 @@ impl MaxLearningApp {
         self.connection_dialog.encrypt = cfg.encrypt;
         self.connection_dialog.trust_certificate = cfg.trust_certificate;
         self.connection_dialog.read_only = cfg.read_only;
-        self.connection_dialog.color = ws.source.color;
+        self.connection_dialog.color = ws.source.color.clone();
         self.connection_dialog.error = None;
         self.connection_dialog.notice = None;
 
         self.connection_dialog
             .name_input
-            .update(cx, |i, cx| i.set_value(ws.name, window, cx));
+            .update(cx, |i, cx| i.set_value(ws.name.clone(), window, cx));
         self.connection_dialog
             .host_input
             .update(cx, |i, cx| i.set_value(cfg.host, window, cx));
@@ -157,19 +145,19 @@ impl MaxLearningApp {
     }
 
     pub(super) fn read_dialog_remote_config(
-        &self,
-        cx: &Context<Self>,
-    ) -> (String, RemoteConfig, String) {
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, RemoteConfig, String)> {
         let dlg = &self.connection_dialog;
         let name = dlg.name_input.read(cx).value().trim().to_string();
         let host = dlg.host_input.read(cx).value().trim().to_string();
-        let port = dlg
-            .port_input
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<u16>()
-            .unwrap_or_else(|_| dlg.engine.default_port());
+        let port_text = dlg.port_input.read(cx).value();
+        let Some(port) = connection_port(&port_text, dlg.engine) else {
+            self.connection_dialog.notice = None;
+            self.connection_dialog.error = Some("Enter a port between 1 and 65535.".into());
+            cx.notify();
+            return None;
+        };
         let database = dlg.database_input.read(cx).value().trim().to_string();
         let user = dlg.user_input.read(cx).value().trim().to_string();
         let password = dlg.password_input.read(cx).value().to_string();
@@ -192,7 +180,7 @@ impl MaxLearningApp {
             trust_certificate: dlg.trust_certificate,
             read_only: dlg.read_only,
         };
-        (fallback_name, cfg, password)
+        Some((fallback_name, cfg, password))
     }
 
     pub(super) fn dismiss_connection_dialog(&mut self, cx: &mut Context<Self>) {
@@ -206,7 +194,9 @@ impl MaxLearningApp {
         if self.connection_dialog.testing || self.connection_dialog.busy {
             return;
         }
-        let (_name, cfg, password) = self.read_dialog_remote_config(cx);
+        let Some((_name, cfg, password)) = self.read_dialog_remote_config(cx) else {
+            return;
+        };
         self.connection_dialog.testing = true;
         self.connection_dialog.error = None;
         self.connection_dialog.notice = None;
@@ -268,7 +258,9 @@ impl MaxLearningApp {
         if self.connection_dialog.busy || self.connection_dialog.testing {
             return;
         }
-        let (name, cfg, password) = self.read_dialog_remote_config(cx);
+        let Some((name, cfg, password)) = self.read_dialog_remote_config(cx) else {
+            return;
+        };
         let color = self.connection_dialog.color.clone();
         let target = self.connection_dialog.target;
         let editing_ws_id = Self::connection_workspace_id(
@@ -285,15 +277,16 @@ impl MaxLearningApp {
         let editing_prof_id = self.connection_dialog.editing_profile_id.clone();
 
         if matches!(target, ConnectionDialogTarget::SaveProfileOnly) {
+            let mut profiles = self.saved_connections.clone();
             if let Some(pid) = editing_prof_id {
-                if let Some(p) = self.saved_connections.iter_mut().find(|p| p.id == pid) {
+                if let Some(p) = profiles.iter_mut().find(|p| p.id == pid) {
                     p.name = name;
                     p.config = cfg;
                     p.color = color;
                     p.updated_at = chrono::Utc::now().to_rfc3339();
                 }
             } else {
-                self.saved_connections.push(ConnectionProfile {
+                profiles.push(ConnectionProfile {
                     id: format!("conn-{}", Uuid::new_v4()),
                     name,
                     config: cfg,
@@ -301,7 +294,13 @@ impl MaxLearningApp {
                     updated_at: chrono::Utc::now().to_rfc3339(),
                 });
             }
-            save_connections(&self.saved_connections);
+            if let Err(error) = save_connections(&profiles) {
+                self.connection_dialog.notice = None;
+                self.connection_dialog.error = Some(format!("Could not save connection: {error}"));
+                cx.notify();
+                return;
+            }
+            self.saved_connections = profiles;
             self.connection_dialog.open = false;
             cx.notify();
             return;
@@ -599,6 +598,28 @@ impl MaxLearningApp {
                     self.focus_active_sql_editor(window, cx);
                 }
             }
+        }
+    }
+}
+
+fn connection_port(input: &str, engine: DbEngine) -> Option<u16> {
+    match input.trim() {
+        "" => Some(engine.default_port()),
+        port => port.parse().ok().filter(|&port| port > 0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_blank_ports_use_the_engine_default() {
+        assert_eq!(connection_port(" ", DbEngine::Mssql), Some(1433));
+        assert_eq!(connection_port("", DbEngine::Postgres), Some(5432));
+        assert_eq!(connection_port(" 65535 ", DbEngine::Postgres), Some(65535));
+        for invalid in ["0", "-1", "65536", "abc"] {
+            assert_eq!(connection_port(invalid, DbEngine::Mssql), None);
         }
     }
 }

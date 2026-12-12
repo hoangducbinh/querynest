@@ -425,7 +425,8 @@ impl MaxLearningApp {
                             let stack_scroll = stack_scroll.clone();
                             let table = cx.new(|cx| {
                                 gpui_component::table::TableState::new(
-                                    result_table::ResultTable::new(result, index),
+                                    result_table::ResultTable::new(result, index)
+                                        .with_sql_copy(engine, app.clone()),
                                     window,
                                     cx,
                                 )

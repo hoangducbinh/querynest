@@ -3,6 +3,7 @@ mod files;
 mod navigation;
 mod queries;
 mod runtime;
+mod settings;
 mod snippets;
 mod tabs;
 #[cfg(test)]
@@ -16,6 +17,7 @@ pub mod dialogs;
 mod excel_import;
 mod explorer;
 pub mod result_selection;
+mod result_copy;
 pub mod result_table;
 mod sql_completion;
 mod sql_diagnostics;
@@ -37,7 +39,7 @@ use crate::models::{
     WorkspaceSource,
 };
 use crate::sql::files::{
-    SqlFolderEntry, create_numbered_query_file, list_sql_folder, managed_entry_path,
+    SqlFolderEntry, clear_sql_folder, create_numbered_query_file, list_sql_folder, managed_entry_path,
     move_query_file, read_sql_file, rename_query_folder, save_sql_folder, sql_folder,
     sql_folder_picker, validated_folder_name, validated_tab_file_name,
 };
@@ -167,6 +169,7 @@ pub struct ConnectionDialogState {
 }
 
 pub struct SnippetSettingsDialogState {
+    list_scroll: gpui::UniformListScrollHandle,
     pub open: bool,
     pub selected_id: Option<String>,
     pub filter: Entity<InputState>,
@@ -227,6 +230,7 @@ pub struct MaxLearningApp {
     pub ms_state: MsState,
     pub preferences: AppPreferences,
     excel_import: Option<excel_import::ExcelImportDialog>,
+    result_copy: Option<result_copy::ResultCopyDialog>,
     pub workspaces: Vec<WorkspaceDefinition>,
     pub active_workspace_id: Option<String>,
     pub saved_connections: Vec<ConnectionProfile>,
@@ -238,7 +242,7 @@ pub struct MaxLearningApp {
     connection_info_open: bool,
     explorer_open: bool,
     explorer_expanded: HashSet<String>,
-    pub sql_files_open: bool,
+    explorer_show_sql_files: bool,
 
     pub sql_folder_path: Option<PathBuf>,
     sql_folder_entries: HashMap<PathBuf, Vec<SqlFolderEntry>>,
@@ -246,7 +250,8 @@ pub struct MaxLearningApp {
     sql_file_move_pending: bool,
     sql_folder_relative: PathBuf,
     sql_folder_search: Entity<InputState>,
-    choosing_sql_folder: bool,
+    choosing_sql_path: bool,
+    task_chord: Option<std::time::Instant>,
 
     pub sql_editors: HashMap<String, Entity<InputState>>,
     sql_diagnostic_tasks: HashMap<String, gpui::Task<()>>,
@@ -254,6 +259,8 @@ pub struct MaxLearningApp {
     pub sql_editor_subscriptions: HashMap<String, Subscription>,
     rename_sql_tab: Option<(String, String, Entity<InputState>)>,
     sql_folder_name_dialog: Option<(SqlFolderNameAction, Entity<InputState>)>,
+    settings_page: Option<settings::SettingsPage>,
+    settings_focus: gpui::FocusHandle,
     shortcut_dialog: Option<task_shortcuts::ShortcutDialog>,
     go_to_line: Option<GoToLineDialog>,
     pub sql_running_groups: HashSet<String>,
@@ -275,16 +282,9 @@ pub struct MaxLearningApp {
     _shutdown_subscription: Subscription,
 }
 
-impl MaxLearningApp {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        sql_completion::register_sql_language();
-        let mut preferences = load_preferences();
-        sync_gpui_theme(&preferences, cx);
-        let saved_connections = load_connections();
-        let mut persisted = load_workspaces();
-        migrate_workspace_snippets(&mut preferences, &mut persisted);
-
-        let connection_dialog = ConnectionDialogState {
+impl ConnectionDialogState {
+    fn new(window: &mut Window, cx: &mut Context<MaxLearningApp>) -> Self {
+        Self {
             open: false,
             options_open: false,
             target: ConnectionDialogTarget::ConnectWorkspace,
@@ -333,9 +333,23 @@ impl MaxLearningApp {
                     .placeholder("Database password")
                     .masked(true)
             }),
-        };
+        }
+    }
+}
+
+impl MaxLearningApp {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        sql_completion::register_sql_language();
+        let mut preferences = load_preferences();
+        sync_gpui_theme(&preferences, cx);
+        let saved_connections = load_connections();
+        let mut persisted = load_workspaces();
+        migrate_workspace_snippets(&mut preferences, &mut persisted);
+
+        let connection_dialog = ConnectionDialogState::new(window, cx);
 
         let snippet_dialog = SnippetSettingsDialogState {
+            list_scroll: gpui::UniformListScrollHandle::new(),
             open: false,
             selected_id: None,
             filter: cx.new(|cx| InputState::new(window, cx).placeholder("Search snippets")),
@@ -391,6 +405,7 @@ impl MaxLearningApp {
             ms_state: MsState::default(),
             preferences,
             excel_import: None,
+            result_copy: None,
             workspaces: persisted.workspaces,
             active_workspace_id,
             saved_connections,
@@ -401,7 +416,7 @@ impl MaxLearningApp {
             connection_info_open: false,
             explorer_open: false,
             explorer_expanded: HashSet::new(),
-            sql_files_open: false,
+            explorer_show_sql_files: false,
             sql_folder_path,
             sql_folder_entries,
             expanded_sql_folders: HashSet::new(),
@@ -409,13 +424,16 @@ impl MaxLearningApp {
             sql_folder_relative: PathBuf::new(),
             sql_folder_search: cx
                 .new(|cx| InputState::new(window, cx).placeholder("Find SQL files")),
-            choosing_sql_folder: false,
+            choosing_sql_path: false,
+            task_chord: None,
             sql_editors: HashMap::new(),
             sql_diagnostic_tasks: HashMap::new(),
             closed_sql_tabs: VecDeque::new(),
             sql_editor_subscriptions: HashMap::new(),
             rename_sql_tab: None,
             sql_folder_name_dialog: None,
+            settings_page: None,
+            settings_focus: cx.focus_handle(),
             shortcut_dialog: None,
             go_to_line: None,
             sql_running_groups: HashSet::new(),

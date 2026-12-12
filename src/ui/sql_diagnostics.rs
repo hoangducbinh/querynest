@@ -29,11 +29,11 @@ pub(super) fn analyze_sql(text: &Rope, engine: DbEngine) -> (Option<Diagnostic>,
             for token in &mut tokens {
                 if matches!(&token.token, Token::Word(word) if word.quote_style.is_none() && word.value.eq_ignore_ascii_case("GO"))
                     && token.span.start.line > 0
-                    && text
-                        .slice_line((token.span.start.line - 1) as usize)
-                        .to_string()
-                        .trim()
-                        .eq_ignore_ascii_case("GO")
+                    && crate::sql::utils::is_mssql_batch_separator(
+                        &text
+                            .slice_line((token.span.start.line - 1) as usize)
+                            .to_string(),
+                    )
                 {
                     batch_separators.push(token.span.start.line);
                     token.token = Token::SemiColon;
@@ -339,7 +339,7 @@ mod tests {
         assert_eq!(diagnostic.range.start.line, 2);
         assert_eq!(diagnostic.range.start.character, 9);
 
-        let sql = Rope::from("SELECT TOP (10) * FROM dbo.Orders\nGO\nSELECT 1");
+        let sql = Rope::from("SELECT TOP (10) * FROM dbo.Orders\nGO -- next batch\nSELECT 1");
         assert!(syntax_diagnostic(&sql, DbEngine::Mssql).is_none());
         assert!(
             syntax_diagnostic(

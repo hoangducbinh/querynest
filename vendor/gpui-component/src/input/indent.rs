@@ -222,7 +222,9 @@ impl InputState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.handle_action_for_context_menu(Box::new(action.clone()), window, cx) {
+        if self.expand_abbreviation(window, cx)
+            || self.handle_action_for_context_menu(Box::new(action.clone()), window, cx)
+        {
             return;
         }
         // First, try to accept inline completion if present

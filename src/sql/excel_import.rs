@@ -163,7 +163,7 @@ pub struct SqlImportOptions {
     pub columns: Vec<ColumnMapping>,
 }
 
-fn string_literal(engine: DbEngine, value: &str) -> Result<String, String> {
+pub(crate) fn string_literal(engine: DbEngine, value: &str) -> Result<String, String> {
     if value.contains('\0') {
         return Err("NUL characters cannot be represented as SQL text literals.".into());
     }

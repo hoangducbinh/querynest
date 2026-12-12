@@ -364,16 +364,18 @@ impl MaxLearningApp {
         let group_id = self
             .active_workspace()
             .and_then(|w| w.sql_layout.as_ref())
-            .map(|l| l.active_group_id.clone())
+            .and_then(SqlLayout::active_pane)
+            .map(|pane| pane.id.clone())
             .unwrap_or_else(|| "pane-default".into());
         self.add_sql_tab_to_group_for_database(&group_id, None, window, cx);
     }
 
-    pub fn open_sql_tab_with_content(
+    pub(super) fn open_sql_tab_with_content(
         &mut self,
         workspace_id: &str,
         title: String,
         sql: String,
+        file_path: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -400,7 +402,7 @@ impl MaxLearningApp {
             sql,
             locked: false,
             pinned: false,
-            file_path: None,
+            file_path: Some(file_path),
             results: Default::default(),
             connection_id,
             query_database: Some(db.clone()),
@@ -897,12 +899,10 @@ impl MaxLearningApp {
         tab_id: &str,
         running: bool,
     ) -> Option<(SqlTab, usize)> {
-        if ws.sql_tabs.len() <= 1 {
+        let index = ws.sql_tabs.iter().position(|tab| tab.id == tab_id)?;
+        if ws.sql_tabs.len() == 1 && ws.sql_tabs[index].file_path.is_none() {
             return None;
         }
-        let Some(index) = ws.sql_tabs.iter().position(|tab| tab.id == tab_id) else {
-            return None;
-        };
         if ws.sql_tabs[index].locked || ws.sql_tabs[index].pinned {
             return None;
         }
@@ -941,8 +941,12 @@ impl MaxLearningApp {
         }
         let tab = ws.sql_tabs.remove(index);
         if ws.active_sql_tab_id.as_deref() == Some(tab_id) {
-            ws.active_sql_tab_id =
-                next_tab.or_else(|| Some(ws.sql_tabs[index.min(ws.sql_tabs.len() - 1)].id.clone()));
+            ws.active_sql_tab_id = next_tab.or_else(|| {
+                ws.sql_tabs
+                    .get(index)
+                    .or_else(|| ws.sql_tabs.last())
+                    .map(|tab| tab.id.clone())
+            });
         }
         Some((tab, tab_position))
     }

@@ -34,6 +34,16 @@ pub trait CompletionProvider {
         cx: &mut Context<InputState>,
     ) -> Task<Result<CompletionResponse>>;
 
+    /// Returns an exact abbreviation expansion that takes precedence over suggestions.
+    fn abbreviation_expansion(
+        &self,
+        _text: &Rope,
+        _offset: usize,
+        _cx: &mut Context<InputState>,
+    ) -> Option<(Range<usize>, String)> {
+        None
+    }
+
     /// Whether automatic inline completions should be scheduled.
     fn supports_inline_completion(&self) -> bool {
         true
@@ -109,6 +119,24 @@ impl Default for InlineCompletion {
 }
 
 impl InputState {
+    pub(crate) fn expand_abbreviation(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.disabled
+            || !self.secondary_selections.is_empty()
+            || (!self.selected_range.is_empty() && self.ime_marked_range.is_none())
+        {
+            return false;
+        }
+        let Some((range, replacement)) = self.lsp.completion_provider.clone().and_then(|provider| {
+            provider.abbreviation_expansion(&self.text, self.cursor(), cx)
+        }) else {
+            return false;
+        };
+        self.hide_context_menu(cx);
+        let range = self.range_to_utf16(&range);
+        self.replace_text_in_range_silent(Some(range), &replacement, window, cx);
+        true
+    }
+
     pub(crate) fn handle_completion_trigger(
         &mut self,
         range: &Range<usize>,
@@ -132,6 +160,9 @@ impl InputState {
         let start = range.start.min(new_offset);
 
         if !provider.is_completion_trigger(start, new_text, cx) {
+            if matches!(self.context_menu, Some(ContextMenu::Completion(_))) {
+                self.hide_context_menu(cx);
+            }
             return;
         }
 

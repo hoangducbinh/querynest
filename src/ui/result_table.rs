@@ -1,7 +1,10 @@
 //! A separate table entity keeps scrolling independent from the SQL editor.
 //! gpui-component virtualizes both rows and columns, including sticky headers.
 use super::result_selection::{Cell, CellSelection, SelectionKind, copy_region};
-use crate::{models::SqlExecutionResult, sql::utils::format_cell_display};
+use crate::{
+    models::{DbEngine, SqlExecutionResult},
+    sql::{excel_import::SqlMode, utils::format_cell_display},
+};
 use gpui::{
     App, Context, Focusable, InteractiveElement, IntoElement, MouseButton, ParentElement,
     SharedString, Styled, Window, div, prelude::FluentBuilder, px,
@@ -59,6 +62,7 @@ pub struct ResultTable {
     pub result: Arc<SqlExecutionResult>,
     pub set_index: usize,
     columns: Vec<Column>,
+    sql_copy: Option<(DbEngine, gpui::WeakEntity<super::MaxLearningApp>)>,
     pub rendered_cells: u64,
     pub cache_misses: u64,
     pub cell_build_micros: u128,
@@ -107,8 +111,9 @@ impl ResultTable {
             result,
             set_index,
             columns,
-            previews: HashMap::with_capacity(MAX_CACHED_CELLS),
-            prev_previews: HashMap::with_capacity(MAX_CACHED_CELLS),
+            sql_copy: None,
+            previews: HashMap::new(),
+            prev_previews: HashMap::new(),
             rendered_cells: 0,
             cache_misses: 0,
             cell_build_micros: 0,
@@ -116,6 +121,15 @@ impl ResultTable {
             selection: None,
             dragging: false,
         }
+    }
+
+    pub(super) fn with_sql_copy(
+        mut self,
+        engine: DbEngine,
+        app: gpui::WeakEntity<super::MaxLearningApp>,
+    ) -> Self {
+        self.sql_copy = Some((engine, app));
+        self
     }
 
     fn dimensions(&self) -> (usize, usize) {
@@ -403,7 +417,7 @@ impl TableDelegate for ResultTable {
     }
     fn context_menu(
         &mut self,
-        _: usize,
+        row: usize,
         menu: PopupMenu,
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
@@ -412,27 +426,64 @@ impl TableDelegate for ResultTable {
         let headers = copy.clone();
         let csv = copy.clone();
         let all = copy.clone();
-        menu.item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
-            let text = copy.read(cx).delegate().copy_text(false, false, true);
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        }))
-        .item(
-            PopupMenuItem::new("Copy with Headers").on_click(move |_, _, cx| {
-                let text = headers.read(cx).delegate().copy_text(true, false, true);
+        let mut menu = menu
+            .item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
+                let text = copy.read(cx).delegate().copy_text(false, false, true);
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-            }),
-        )
-        .item(PopupMenuItem::new("Copy as CSV").on_click(move |_, _, cx| {
-            let text = csv.read(cx).delegate().copy_text(true, true, true);
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        }))
-        .item(PopupMenuItem::separator())
-        .item(PopupMenuItem::new("Select All").on_click(move |_, _, cx| {
-            all.update(cx, |table, cx| {
-                table.delegate_mut().selection = Some(CellSelection::new(0, 0, SelectionKind::All));
-                cx.notify();
-            })
-        }))
+            }))
+            .item(
+                PopupMenuItem::new("Copy with Headers").on_click(move |_, _, cx| {
+                    let text = headers.read(cx).delegate().copy_text(true, false, true);
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                }),
+            )
+            .item(PopupMenuItem::new("Copy as CSV").on_click(move |_, _, cx| {
+                let text = csv.read(cx).delegate().copy_text(true, true, true);
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            }));
+        if let Some((engine, app)) = &self.sql_copy {
+            let (rows, columns) = self.dimensions();
+            let selection = self
+                .selection
+                .unwrap_or_else(|| CellSelection::new(row, 0, SelectionKind::Rows))
+                .bounds(rows, columns);
+            for (label, mode) in [
+                ("Copy as INSERT", SqlMode::Insert),
+                ("Copy as UPDATE", SqlMode::Update),
+            ] {
+                let (result, selection, app, engine, index) = (
+                    self.result.clone(),
+                    selection.clone(),
+                    app.clone(),
+                    *engine,
+                    self.set_index,
+                );
+                menu = menu.item(
+                    PopupMenuItem::new(label)
+                        .disabled(selection.is_none())
+                        .on_click(move |_, window, cx| {
+                            if let Some(selection) = selection.clone() {
+                                let (app, result) = (app.clone(), result.clone());
+                                window.defer(cx, move |window, cx| {
+                                    let _ = app.update(cx, |app, cx| {
+                                        app.open_result_copy(
+                                            result, index, selection, engine, mode, window, cx,
+                                        );
+                                    });
+                                });
+                            }
+                        }),
+                );
+            }
+        }
+        menu.item(PopupMenuItem::separator())
+            .item(PopupMenuItem::new("Select All").on_click(move |_, _, cx| {
+                all.update(cx, |table, cx| {
+                    table.delegate_mut().selection =
+                        Some(CellSelection::new(0, 0, SelectionKind::All));
+                    cx.notify();
+                })
+            }))
     }
 }
 

@@ -867,6 +867,10 @@ impl MaxLearningApp {
                     .border_color(palette.line)
                     .child(if let Some(preview) = &dialog.preview {
                         Input::new(preview)
+                            .when(
+                                self.preferences.theme == crate::appearance::ThemeChoice::CementGray,
+                                |input| input.highlight_theme(gpui_component::Theme::global(cx).highlight_theme.clone()),
+                            )
                             .h_full()
                             .bordered(false)
                             .rounded_none()
@@ -931,8 +935,8 @@ impl MaxLearningApp {
                 .left_0().right_0().bg(palette.surface)
                 .text_color(palette.text).flex().flex_col().overflow_hidden()
                 .child(div().px(px(20.0)).py(px(12.0)).border_b_1().border_color(palette.line).flex().items_center().gap(px(12.0))
-                    .child(div().size(px(30.0)).flex().items_center().justify_center()
-                        .child(icon("icons/file-spreadsheet.svg").size(px(23.0)).text_color(palette.secondary)))
+                    .child(div().size(px(34.0)).rounded(px(7.0)).bg(palette.accent_soft).flex().items_center().justify_center()
+                        .child(icon("icons/file-spreadsheet.svg").size(px(18.0)).text_color(palette.accent)))
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(px(4.0))
                         .child(div().text_size(px(19.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Import Excel"))
                         .child(div().text_size(px(11.5)).text_color(palette.muted).child("Turn spreadsheet rows into INSERT or UPDATE statements.")))
@@ -944,8 +948,7 @@ impl MaxLearningApp {
                     .child(div().text_size(px(11.0)).text_color(palette.secondary).truncate().child(dialog.connection_name.clone()))
                     .child(div().text_size(px(11.0)).text_color(palette.muted).child("/"))
                     .child(div().text_size(px(11.0)).text_color(palette.secondary).truncate().child(dialog.database.clone()))
-                    .child(div().flex_1())
-                    .child(div().text_size(px(10.5)).text_color(palette.muted).child("Workbook stays unchanged")))
+                    )
                 .child(div().px(px(20.0)).pb(px(14.0)).flex().gap(px(12.0)).child(source).child(destination))
                 .child(div().px(px(20.0)).flex_1().min_h_0().flex().gap(px(12.0)).child(mapping).child(preview))
                 .when_some(dialog.error.clone(), |element, error| element.child(
@@ -964,7 +967,7 @@ impl MaxLearningApp {
                     .child(Button::new("excel-preview").small().h(px(32.0)).px(px(14.0))
                         .icon(icon("icons/eye.svg")).label("Preview SQL").loading(busy)
                         .disabled(busy || dialog.sheet.is_none()).on_click(cx.listener(|app, _, window, cx| app.preview_excel_sql(window, cx))))
-                    .child(Button::new("excel-open-tab").small().h(px(32.0)).px(px(16.0))
+                    .child(Button::new("excel-open-tab").primary().small().h(px(32.0)).px(px(16.0))
                         .label("Open SQL tab").icon(icon("icons/arrow-right.svg"))
                         .disabled(busy || !ready).on_click(cx.listener(|app, _, window, cx| app.open_excel_sql_tab(window, cx))))))
     }
